@@ -118,6 +118,31 @@ def case_short():
     render_verify("case_short", pad, "pad")
 
 
+def case_letterbox():
+    d, A, P = job("case_letterbox")
+    if not A: return
+    c = [x for x in A["captions"] if "christmas" in norm(x["text"]) or "whatdoyou" in norm(x["text"])]
+    check("letterbox: caption across the cut found", bool(c), str([x["text"] for x in A["captions"]]))
+    check("letterbox: letterbox bar is not taken for a caption plate", c and not any(x["style"].get("plate") for x in c),
+          str([(x["text"], x["start_frame"], x["end_frame"], bool(x["style"].get("plate"))) for x in c]))
+    if not c: return
+    cap = max(c, key=lambda x: x["end_frame"] - x["start_frame"])
+    style = dict(cap["style"], text_color=[255, 255, 255]); style.pop("lines", None)   # one line, white: isolates the emoji
+    plan = dict(P, segments=[P["segments"][0]] + [dict(shot=s["id"], source="reference") for s in A["shots"][1:]],
+                captions=[dict(id=cap["id"], text="\U0001F384 " + cap["text"], style=style)])
+    render_verify("case_letterbox", plan, "emoji")
+    png = os.path.join(d, "work", "caption_png", "cap00.png")
+    import numpy as np
+    from PIL import Image
+    sys.path.insert(0, PIPE); from caption import emoji_font
+    if os.path.exists(png) and emoji_font(40):
+        a = np.array(Image.open(png).convert("RGBA")).astype(int)
+        sat = ((a[..., :3].max(-1) - a[..., :3].min(-1)) > 80) & (a[..., 3] > 200)
+        check("letterbox: emoji drawn in colour", sat.sum() > 30, "%d saturated pixels" % sat.sum())
+    else:
+        check("letterbox: caption with emoji rendered (no emoji font: emoji dropped)", os.path.exists(png), png)
+
+
 def case_inbox():
     d = os.path.join(WORK, "case_inbox"); shutil.rmtree(d, ignore_errors=True)
     inbox, jobs = os.path.join(d, "inbox"), os.path.join(d, "jobs"); os.makedirs(inbox); os.makedirs(jobs)
@@ -134,10 +159,10 @@ def case_inbox():
 
 def main():
     want = sys.argv[1:]
-    if not os.path.exists(os.path.join(FIX, "case_short")):
+    if not os.path.exists(os.path.join(FIX, "case_letterbox")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("inbox", case_inbox)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("inbox", case_inbox)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

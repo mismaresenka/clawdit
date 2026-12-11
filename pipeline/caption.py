@@ -5,7 +5,7 @@ shapes best match the reference's glyph masks (stroke weight, width and letterfo
 render(): draws a caption block - one or more lines, optional plate(s), outline and shadow - to a
 transparent PNG at output scale, with every line placed and sized as in the reference.
 """
-import os
+import os, unicodedata
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -47,6 +47,52 @@ DEFAULT_FONT = FONTS[0]
 def font_path(spec):
     p = spec["path"]
     return p if os.path.isabs(p) else os.path.join(FONT_DIR, p)
+
+
+# Colour emoji come from the system's emoji font; none of the bundled fonts has emoji.
+EMOJI_FONTS = [os.environ.get("CAPTION_EMOJI_FONT", ""), "C:/Windows/Fonts/seguiemj.ttf",
+               "/System/Library/Fonts/Apple Color Emoji.ttc", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"]
+
+
+def _is_emoji(ch):
+    return unicodedata.category(ch) == "So" or ch in "\u200d\u20e3" or "\U0001F3FB" <= ch <= "\U0001F3FF"
+
+
+def _runs(text):
+    """(is_emoji, text) runs. Variation selectors are dropped: without a shaping engine Pillow gives
+    them a full advance. shortcut: ZWJ sequences draw as their separate emoji; needs libraqm to join."""
+    out = []
+    for ch in text:
+        if "\ufe00" <= ch <= "\ufe0f": continue
+        e = _is_emoji(ch)
+        if out and out[-1][0] == e: out[-1][1] += ch
+        else: out.append([e, ch])
+    return out
+
+
+def emoji_font(size):
+    for p in EMOJI_FONTS:
+        if p and os.path.exists(p):
+            try: return ImageFont.truetype(p, size)
+            except OSError: pass   # shortcut: bitmap emoji fonts (Apple, Noto) load only at fixed sizes; scale a fixed-size render to support them
+    return None
+
+
+def _line_width(text, f, ef):
+    """Advance width of a line with emoji; emoji are dropped when there is no emoji font (never tofu)."""
+    return sum((ef if e else f).getlength(r) for e, r in _runs(text) if ef or not e)
+
+
+def _draw_line(draw, pos, text, f, ef, fill, kw, emoji=True):
+    if not any(_is_emoji(c) for c in text):
+        return draw.text(pos, text, fill=fill, **kw)
+    x = pos[0]
+    for e, r in _runs(text):
+        if e and ef is None: continue
+        if e:
+            if emoji: draw.text((x, pos[1]), r, font=ef, anchor="ls", embedded_color=True)
+            x += ef.getlength(r)
+        else: draw.text((x, pos[1]), r, fill=fill, **kw); x += f.getlength(r)
 
 
 def load_font(spec, size):
@@ -105,8 +151,10 @@ def _size_for_width(font, text, target_w):
     lo, hi = 4, 800
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        l, t, r, b = load_font(font, mid).getbbox(text, anchor="ls")
-        if r - l <= target_w: lo = mid
+        f = load_font(font, mid)
+        if any(_is_emoji(c) for c in text): w = _line_width(text, f, emoji_font(mid))
+        else: l, t, r, b = f.getbbox(text, anchor="ls"); w = r - l
+        if w <= target_w: lo = mid
         else: hi = mid - 1
     return lo
 
@@ -156,11 +204,15 @@ def render(text, ref_style, scale, out_png, font=None, supersample=4):
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(layer)
     shadow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0)) if shadow else None
     fill = tuple(ref_style["text_color"]) + (255,)
+    ef = emoji_font(f.size)
     for t, rl in zip(texts, ref_lines):
         if not t.strip(): continue
         gx, gy, gw, gh = rl["glyph_bbox"]
         l, tp, r, b = f.getbbox(t, anchor="ls")
         tw, th = r - l, b - tp
+        if any(_is_emoji(c) for c in t):     # width from advances (emoji font included), height from the text
+            plain = "".join(r_ for e, r_ in _runs(t) if not e) or "x"
+            _, tp, _, b = f.getbbox(plain, anchor="ls"); l, tw, th = 0, _line_width(t, f, ef), b - tp
         cxp, cyp = to_px(gx + gw / 2, gy + gh / 2)
         align = ref_style.get("align", "center")
         if align == "left": X = to_px(gx, 0)[0]
@@ -172,8 +224,8 @@ def render(text, ref_style, scale, out_png, font=None, supersample=4):
             kw.update(stroke_width=sw, stroke_fill=tuple(outline["color"]) + (255,))
         if shadow_layer is not None:
             o = shadow["offset"] * s
-            ImageDraw.Draw(shadow_layer).text((pos[0] + o, pos[1] + o), t, fill=(0, 0, 0, int(255 * shadow.get("opacity", 0.45))), **kw)
-        d.text(pos, t, fill=fill, **kw)
+            _draw_line(ImageDraw.Draw(shadow_layer), (pos[0] + o, pos[1] + o), t, f, ef, (0, 0, 0, int(255 * shadow.get("opacity", 0.45))), kw, emoji=False)
+        _draw_line(d, pos, t, f, ef, fill, kw)
     if shadow_layer is not None:
         img = Image.alpha_composite(img, shadow_layer.filter(ImageFilter.GaussianBlur(max(1, s))))
     img = Image.alpha_composite(img, layer)

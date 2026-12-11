@@ -76,7 +76,7 @@ def main(plan_path):
         x, y, bw, bh = c["box"]
         mask[max(0, int(y / H * h) - 1):int((y + bh) / H * h) + 2, max(0, int(x / W * w) - 1):int((x + bw) / W * w) + 2] = False
 
-    boundaries, cache = [], {}
+    boundaries, cache, ref_match = [], {}, set()   # ref_match: output frames identical to their reference frame
     for seg in R["segments"]:
         pos, n, mode = seg["pos"], seg["n"], seg["mode"]
         boundaries.append(pos)
@@ -95,6 +95,9 @@ def main(plan_path):
                 idx = np.arange(n) + a + off
                 if idx.min() < 0 or idx.max() >= len(S): continue
                 errs[off] = float(np.abs(O[pos:pos + n] - S[idx])[:, mask].mean())
+            if 0 in errs:
+                fe = np.abs(O[pos:pos + n] - S[np.arange(n) + a])[:, mask].mean(axis=1)   # grey frames: per-frame error
+                ref_match.update(pos + int(i) for i in np.where(fe < 8)[0])
             best = min(errs, key=errs.get); fmt = lambda o: "%.2f" % errs[o] if o in errs else "n/a"
             check("segment %s (reference)" % seg["shot"], best == 0 and errs[0] < 8,
                   "best offset %+d (mean abs err %s at 0, %s at -1, %s at +1)" % (best, fmt(0), fmt(-1), fmt(1)))
@@ -142,8 +145,11 @@ def main(plan_path):
         nb = np.concatenate([hd[max(1, i - 5):i], hd[i + 1:i + 6]])
         if hd[i] > 0.35 and (not len(nb) or hd[i] > 2.5 * np.median(nb) + 0.05) and (not jumps or i - jumps[-1] > 3):
             jumps.append(i)
-    unplanned = [j for j in jumps if j not in boundaries]
-    check("no unplanned cuts", not unplanned, "cuts at %s, planned %s" % (jumps, boundaries[1:]))
+    # a jump between two frames that both match the reference is the reference's own picture change
+    own = [j for j in jumps if j not in boundaries and j in ref_match and j - 1 in ref_match]
+    unplanned = [j for j in jumps if j not in boundaries and j not in own]
+    check("no unplanned cuts", not unplanned, "cuts at %s, planned %s%s" % (jumps, boundaries[1:],
+          ", %s inside reference footage that matches frame for frame" % own if own else ""))
 
     # captions on screen exactly in their ranges. Two tests, either is enough: the caption's own
     # pixels match what was drawn (solid parts of the caption image), or its edges show up in the

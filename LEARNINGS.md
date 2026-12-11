@@ -62,3 +62,21 @@ Format: **situation**: what was done. *(pipeline change, if any)*
   `output.path` in the plan, render and verify name the file from the plan's corrected caption
   texts, joined with " - ", without emoji or characters Windows forbids, at most 80 characters.
   Falls back to `recreated.mp4` when there are no captions. *(render.output_path, prepare draft)*
+- **Analysis crashed (IndexError in line_from_event) on text printed on banknotes in an insert**:
+  plain paper around footage text passed as a "plate", then no plate colour was found. That case
+  is now treated as plain text. *(analyze_ref.line_from_event)*
+- **Caption over full-frame video, then over the black bar of a letterboxed insert, was marked
+  "boxed"**: the draft would have drawn a black box over her own shot. A plate seen in only some of
+  a line's frames, or a full-width bar touching the frame edge, is now background, not a plate.
+  *(analyze_ref.line_from_event, plate_probe; test case_letterbox)*
+- **Caption with an emoji (🗣️) would have drawn an empty box**: emoji are now drawn from the system
+  emoji font (Segoe UI Emoji on Windows; `CAPTION_EMOJI_FONT` overrides) and dropped when there is
+  none. Segoe's designs and colours differ from Apple's (its 🗣 is grey, not blue), and Segoe draws
+  larger than the reference's emoji. ZWJ sequences draw as separate emoji. *(caption._runs/emoji_font)*
+- **Verify flagged a cut inside an insert copied from the reference (dark, fast footage near the
+  threshold)**: a jump between two output frames that both match their reference frames is the
+  reference's own change and no longer counts as unplanned. *(verify unplanned cuts)*
+- **OCR split a 3-line caption into pieces, missed "me:", and read white outlined text as black**:
+  replaced in the plan with one caption under the id of the piece that spans the whole reel, with an
+  explicit `style` (white, outline, `lines` with measured `glyph_bbox`es). Known gap, not fixed: the
+  outline's black mask can win the text colour vote. *(plan-level, job 2026-12-11_1516_194f77)*

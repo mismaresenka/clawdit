@@ -6,6 +6,8 @@
               an insert with its own caption; the raw take is short             -> hold + reference
   case_short  one video shot; the raw take is 6 frames short                    -> trim the timeline start
               (render tests also force retime and pad on this case)
+  case_letterbox  shot 1 full-frame video, shot 2 a letterboxed insert (black bars) with printed
+              text on paper; one outlined caption runs across both         -> plain caption, not boxed
 
 usage: python3 -I make_fixtures.py OUT_DIR
 """
@@ -79,6 +81,23 @@ def main(out):
        "-c:a", "aac", "-shortest", os.path.join(d, "ref_short.full.creator-preview.mp4"))
     ff("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30", "-frames:v", str(3 * FPS - 6), "-c:v", "libx264", "-pix_fmt", "yuv420p",
        os.path.join(d, "d_shorttake.mov"))
+    # ---- case_letterbox: 2 s full-frame video, then a 2 s insert letterboxed in black with a strip of
+    # "paper" carrying printed dark text; one white outlined caption sits over both (on the bar in the insert)
+    d = os.path.join(out, "case_letterbox"); os.makedirs(d, exist_ok=True)
+    caption_png(os.path.join(tmp, "cap_lb.png"), ["what do you want for", "Christmas???"], "DM Sans Bold", 40, outline=2, y=0.2)
+    paper = Image.new("RGB", (720, 405), (40, 60, 40)); dp = ImageDraw.Draw(paper)
+    dp.rectangle([60, 150, 660, 250], fill=(225, 222, 210))
+    dp.text((360, 215), "FEDERAL RESERVE NOTE", font=load_font(font("Roboto Bold"), 44), fill=(30, 30, 30), anchor="ms")
+    paper.save(os.path.join(tmp, "paper.png"))
+    ff("-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=2", "-vf", "hue=h=200", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(tmp, "lb1.mp4"))
+    ff("-loop", "1", "-r", "30", "-t", "2", "-i", os.path.join(tmp, "paper.png"), "-f", "lavfi", "-i", "testsrc2=s=720x405:r=30:d=2",
+       "-filter_complex", "[1:v]scale=200:112[t];[0:v][t]overlay=x='20+t*200':y=10[m];[m]pad=720:1280:0:437:black,format=yuv420p[v]",
+       "-map", "[v]", "-c:v", "libx264", os.path.join(tmp, "lb2.mp4"))
+    ff("-i", os.path.join(tmp, "lb1.mp4"), "-i", os.path.join(tmp, "lb2.mp4"), "-i", os.path.join(tmp, "cap_lb.png"),
+       "-f", "lavfi", "-i", "sine=frequency=620:duration=4",
+       "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[c];[c][2:v]overlay=0:0[v]", "-map", "[v]", "-map", "3:a",
+       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", os.path.join(d, "ref_letterbox.full.creator-preview.mp4"))
+    ff("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(d, "d_lbtake.mov"))
     print("fixtures in", out)
 
 
