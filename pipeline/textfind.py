@@ -109,9 +109,10 @@ def find_text(bgr, min_conf=70, min_conf_colour=55):
         if any(_iou(b, r["bbox"]) > 0.5 for r in res): continue
         masks = masks or text_masks(bgr)
         t, c = ocr_region(g, b); reader = "gray"            # straight from the image: keeps word gaps
-        if c < 80:
-            t2, c2 = ocr_mask(masks[colour], b)            # clean mask: survives busy backgrounds
-            if c2 > c: t, c, reader = t2, c2, "mask"
+        t2, c2 = ocr_mask(masks[colour], b)                # clean mask: survives busy backgrounds
+        # a confident gray read can still be a fragment ("St" for "Short take test"): prefer the fuller mask read
+        if c2 > c or (c2 >= 80 and len(t2.replace(" ", "")) > len(t.replace(" ", ""))):
+            t, c, reader = t2, c2, "mask"
         letters = sum(ch.isalpha() for ch in t)
         if c >= min_conf_colour and letters >= 3 and letters >= 0.6 * len(t.replace(" ", "")):
             res.append(dict(text=t, conf=round(c, 1), bbox=list(b), source=colour, reader=reader))

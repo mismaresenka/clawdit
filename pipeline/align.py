@@ -69,7 +69,7 @@ def _frames_at(path, indices, vf, w, h):
     sel = "+".join("eq(n\\,%d)" % i for i in uniq)
     p = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf",
                         "select='%s',%s,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:-1:-1" % (sel, vf, w, h, w, h),
-                        "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True, check=True).stdout
+                        "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True, check=True).stdout
     imgs = [np.frombuffer(p[i:i + w * h * 3], np.uint8).reshape(h, w, 3) for i in range(0, len(p) - w * h * 3 + 1, w * h * 3)]
     got = dict(zip(uniq, imgs))
     return [got.get(int(i), np.zeros((h, w, 3), np.uint8)) for i in indices]

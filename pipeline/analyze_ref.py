@@ -11,7 +11,7 @@ from motion import probe, motion_curve
 from textfind import find_text
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 3      # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 4      # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 GAP_FRAMES = 30           # a caption may go unread for up to 1 s and still be one caption

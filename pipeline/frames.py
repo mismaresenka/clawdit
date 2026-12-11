@@ -22,7 +22,7 @@ def _decode(path, width=540, every=1):
     from motion import probe
     p = probe(path); w = width; h = int(round(p["height"] * width / p["width"] / 2) * 2)
     vf = "scale=%d:%d" % (w, h) + (",select='not(mod(n\\,%d))'" % every if every > 1 else "")
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", vf, "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", vf, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
                          capture_output=True, check=True).stdout
     n = len(raw) // (w * h * 3)
     return [np.frombuffer(raw[i * w * h * 3:(i + 1) * w * h * 3], np.uint8).reshape(h, w, 3) for i in range(n)], every
@@ -109,7 +109,7 @@ def stills_sheet(ref_path, ref_frame_index, content, raw_path, picks, out_png, t
     sel = "+".join("eq(n\\,%d)" % p["frame"] for p in sorted(picks, key=lambda p: p["frame"]))
     from motion import probe
     pr = probe(raw_path); w = 480; h = int(round(pr["height"] * w / pr["width"] / 2) * 2)
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", raw_path, "-vf", "select='%s',scale=%d:%d" % (sel, w, h), "-vsync", "0",
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", raw_path, "-vf", "select='%s',scale=%d:%d" % (sel, w, h), "-fps_mode", "passthrough",
                           "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True, check=True).stdout
     imgs = [np.frombuffer(raw[i * w * h * 3:(i + 1) * w * h * 3], np.uint8).reshape(h, w, 3) for i in range(len(raw) // (w * h * 3))]
     by_frame = dict(zip(sorted(p["frame"] for p in picks), imgs))

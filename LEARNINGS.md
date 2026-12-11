@@ -42,3 +42,12 @@ Format: **situation**: what was done. *(pipeline change, if any)*
 - **Files copied into the inbox (rather than moved) all got the same timestamp**: the sorter
   can't pair them by time, so pair them by eye in `_groups.json`. Download straight into `inbox/`
   or move files instead.
+- **Test suite couldn't import Pillow/OpenCV (installed per-user; the pipeline runs Python with
+  `-I`, which ignores per-user packages)**: use a project venv: `python -m venv .venv`,
+  `.venv\Scripts\python -m pip install -r requirements.txt`, and run everything with
+  `.venv\Scripts\python`.
+- **FFmpeg 9.x removed `-vsync` ("Unrecognized option", odd exit code 2880417800)**: replaced with
+  the equivalent `-fps_mode passthrough`. *(align.py, frames.py)*
+- **A caption visible for the whole clip was read only in its first and last frames (Tesseract
+  5.4)**: the greyscale read returned a confident fragment ("St") and skipped the clean mask read.
+  The mask read is now always tried, and the fuller reading wins. *(textfind.find_text)*
