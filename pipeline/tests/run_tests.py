@@ -44,7 +44,7 @@ def job(case):
 def render_verify(case, plan, label):
     w = os.path.join(WORK, case, "work"); p = os.path.join(w, "plan_%s.json" % label)
     plan = dict(plan, output=dict(plan["output"], path="out_%s.mp4" % label))
-    json.dump(plan, open(p, "w"), indent=2)
+    json.dump(plan, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)   # raw UTF-8, as an editor saves it
     code, out = sh(os.path.join(PIPE, "render.py"), p)
     if code:
         check("%s/%s: render" % (case, label), False, out[-400:]); return
@@ -86,6 +86,11 @@ def case_still():
     check("still: draft reuses the reference for the insert", segs[1].get("source") == "reference", str(segs[1]))
     check("still: stills sheet made", os.path.exists(os.path.join(d, "work", "sheets", "shot00_stills.png")))
     render_verify("case_still", P, "draft")
+    curly = dict(P, captions=[dict(P["captions"][0], text="Soon I\u2019ll finally\nwear a white dress")] + P["captions"][1:])
+    render_verify("case_still", curly, "curly")
+    rep = os.path.join(d, "work", "out_curly_render.json")
+    got = json.load(open(rep, encoding="utf-8"))["captions"][0]["text"] if os.path.exists(rep) else None
+    check("still: non-ASCII caption text survives (plan saved as UTF-8)", got == "Soon I\u2019ll finally\nwear a white dress", repr(got))
 
 
 def case_short():

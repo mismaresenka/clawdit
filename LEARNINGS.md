@@ -51,3 +51,10 @@ Format: **situation**: what was done. *(pipeline change, if any)*
 - **A caption visible for the whole clip was read only in its first and last frames (Tesseract
   5.4)**: the greyscale read returned a confident fragment ("St") and skipped the clean mask read.
   The mask read is now always tried, and the fuller reading wins. *(textfind.find_text)*
+- **Curly apostrophe in a caption rendered as "Iâ€™ll" (Windows read plan.json as cp1252)**:
+  every JSON file is now read as UTF-8. Verify can't catch this, because it compares the render
+  against the same garbled text, so always look at the rendered caption. *(json.load encoding in
+  render/verify/prepare/align/sort_inbox; test "non-ASCII caption text")*
+- **Job 2026-12-11_1302_ef749b: still-photo mirror selfie + meme insert ("The white dress")**: held
+  the sharpest eyes-open frame for the photo; the insert reused the reference with its own
+  burned-in caption. Nothing new for the pipeline beyond the UTF-8 fix.

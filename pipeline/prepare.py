@@ -94,9 +94,9 @@ def main(job):
     # reference analysis (reused if the reference file has not changed)
     stamp = "v%d|%d|%d" % (ANALYSIS_VERSION, os.path.getsize(ref["path"]), int(os.path.getmtime(ref["path"])))
     prev = os.path.join(work, "job.json")
-    old = json.load(open(prev)) if os.path.exists(prev) else {}
+    old = json.load(open(prev, encoding="utf-8")) if os.path.exists(prev) else {}
     if old.get("reference_stamp") == stamp and os.path.exists(os.path.join(work, "ref_analysis.json")):
-        A = json.load(open(os.path.join(work, "ref_analysis.json")))
+        A = json.load(open(os.path.join(work, "ref_analysis.json"), encoding="utf-8"))
     else:
         A = analyze(ref["path"], work)
     J["reference_stamp"] = stamp

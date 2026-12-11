@@ -169,7 +169,7 @@ def propose(inbox, gap):
 
 
 def apply(inbox, jobs):
-    G = json.load(open(os.path.join(inbox, "_groups.json")))
+    G = json.load(open(os.path.join(inbox, "_groups.json"), encoding="utf-8"))
     made = []
     for g in G["groups"]:
         if not g["job"] or not g["reference"]: continue

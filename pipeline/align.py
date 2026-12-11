@@ -128,7 +128,7 @@ def short_take_options(shot, raw, a, L, fps):
 
 
 def run(work, shot_id, raws, top=2):
-    A = json.load(open(os.path.join(work, "ref_analysis.json")))
+    A = json.load(open(os.path.join(work, "ref_analysis.json"), encoding="utf-8"))
     shot = next(s for s in A["shots"] if s["id"] == shot_id)
     fps = A["fps"]; n = shot["frames"]
     ref = np.load(os.path.join(work, "ref_motion.npy"))[shot["start_frame"]:shot["end_frame"]]

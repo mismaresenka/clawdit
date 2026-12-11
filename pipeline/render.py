@@ -57,10 +57,10 @@ def effective_segments(plan, A):
 
 
 def main(plan_path):
-    plan = json.load(open(plan_path))
+    plan = json.load(open(plan_path, encoding="utf-8"))
     base = os.path.dirname(os.path.abspath(plan_path))
     rel = lambda p: p if os.path.isabs(p) else os.path.join(base, p)
-    A = json.load(open(rel(plan["analysis"])))
+    A = json.load(open(rel(plan["analysis"]), encoding="utf-8"))
     out = plan["output"]; W, H = out["width"], out["height"]; fps = A["fps"]
     cx, cy, cw, ch = A["content_rect"]
     segs, t0, t1 = effective_segments(plan, A)

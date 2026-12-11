@@ -31,11 +31,11 @@ def small(path, width=96):
 
 
 def main(plan_path):
-    plan = json.load(open(plan_path)); base = os.path.dirname(os.path.abspath(plan_path))
+    plan = json.load(open(plan_path, encoding="utf-8")); base = os.path.dirname(os.path.abspath(plan_path))
     rel = lambda p: p if os.path.isabs(p) else os.path.join(base, p)
-    A = json.load(open(rel(plan["analysis"])))
+    A = json.load(open(rel(plan["analysis"]), encoding="utf-8"))
     out_path = rel(plan["output"]["path"])
-    R = json.load(open(os.path.splitext(out_path)[0] + "_render.json"))
+    R = json.load(open(os.path.splitext(out_path)[0] + "_render.json", encoding="utf-8"))
     results = []
     def check(name, ok, detail):
         results.append(dict(check=name, ok=bool(ok), detail=detail))
