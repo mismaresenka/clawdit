@@ -19,10 +19,24 @@ usage: python3 -I render.py PLAN.json
 writes the video, <video>_render.json (what was rendered, frame by frame - verify.py reads it) and
 render_cmd.txt
 """
-import sys, os, json, subprocess
+import sys, os, re, json, subprocess, unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from caption import render as render_caption, FONTS, anchor_box
 from motion import probe
+
+def output_path(plan, A):
+    """The plan's output path, or, when it sets none, a file name made from the caption texts
+    (the plan's corrected text, else the OCR reading) in screen order."""
+    if plan["output"].get("path"): return plan["output"]["path"]
+    ocr = {c["id"]: c["text"] for c in A["captions"]}
+    texts = [c.get("text") or ocr.get(c["id"], "") for c in plan.get("captions", [])]
+    name = unicodedata.normalize("NFC", " - ".join(" ".join(t.split()) for t in texts if t.strip()))
+    name = "".join(ch for ch in name if unicodedata.category(ch) not in ("So", "Cf", "Cs", "Co", "Cn")
+                   and not "\ufe00" <= ch <= "\ufe0f")              # emoji and their joiners/variation marks
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", " ".join(name.split()))
+    if len(name) > 80: name = name[:80].rsplit(" ", 1)[0]      # keep Windows paths short; cut at a word
+    return (name.strip(" .-") or "recreated") + ".mp4"
+
 
 IG_TOP_SAFE = 0.14   # top share of a 9:16 reel covered by Instagram's header UI
 
@@ -57,11 +71,12 @@ def effective_segments(plan, A):
 
 
 def main(plan_path):
+    sys.stdout.reconfigure(errors="replace")    # caption-named paths must not crash a cp1252 console
     plan = json.load(open(plan_path, encoding="utf-8"))
     base = os.path.dirname(os.path.abspath(plan_path))
     rel = lambda p: p if os.path.isabs(p) else os.path.join(base, p)
     A = json.load(open(rel(plan["analysis"]), encoding="utf-8"))
-    out = plan["output"]; W, H = out["width"], out["height"]; fps = A["fps"]
+    out = dict(plan["output"], path=output_path(plan, A)); W, H = out["width"], out["height"]; fps = A["fps"]
     cx, cy, cw, ch = A["content_rect"]
     segs, t0, t1 = effective_segments(plan, A)
     total = sum(s["n"] for s in segs)

@@ -11,6 +11,7 @@ import sys, os, json, subprocess
 import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from motion import probe, frames
+from render import output_path
 
 
 def md5_audio(path):
@@ -31,10 +32,11 @@ def small(path, width=96):
 
 
 def main(plan_path):
+    sys.stdout.reconfigure(errors="replace")    # caption-named paths must not crash a cp1252 console
     plan = json.load(open(plan_path, encoding="utf-8")); base = os.path.dirname(os.path.abspath(plan_path))
     rel = lambda p: p if os.path.isabs(p) else os.path.join(base, p)
     A = json.load(open(rel(plan["analysis"]), encoding="utf-8"))
-    out_path = rel(plan["output"]["path"])
+    out_path = rel(output_path(plan, A))
     R = json.load(open(os.path.splitext(out_path)[0] + "_render.json", encoding="utf-8"))
     results = []
     def check(name, ok, detail):

@@ -58,3 +58,7 @@ Format: **situation**: what was done. *(pipeline change, if any)*
 - **Job 2026-12-11_1302_ef749b: still-photo mirror selfie + meme insert ("The white dress")**: held
   the sharpest eyes-open frame for the photo; the insert reused the reference with its own
   burned-in caption. Nothing new for the pipeline beyond the UTF-8 fix.
+- **Deliverable named after its captions instead of `recreated.mp4`** (user request): with no
+  `output.path` in the plan, render and verify name the file from the plan's corrected caption
+  texts, joined with " - ", without emoji or characters Windows forbids, at most 80 characters.
+  Falls back to `recreated.mp4` when there are no captions. *(render.output_path, prepare draft)*

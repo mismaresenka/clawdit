@@ -109,7 +109,7 @@ def main(job):
     # draft plan: always renderable. Best option per shot; a shot no take can fill well is most likely
     # an insert, so it reuses the reference. Every automatic choice is written into "notes".
     plan = dict(analysis="ref_analysis.json",
-                output=dict(path="recreated.mp4", width=1080, height=1920, crf=18, preset="veryfast"),
+                output=dict(width=1080, height=1920, crf=18, preset="veryfast"),
                 segments=[], captions=[dict(id=c["id"]) for c in A["captions"]], notes=[])
     used = {}                                  # raw take -> frame ranges already given to earlier shots
     span = lambda c_: (c_["source_in_frame"], c_.get("source_out_frame", c_["source_in_frame"] + (1 if c_["mode"] == "hold" else

@@ -91,6 +91,16 @@ def case_still():
     rep = os.path.join(d, "work", "out_curly_render.json")
     got = json.load(open(rep, encoding="utf-8"))["captions"][0]["text"] if os.path.exists(rep) else None
     check("still: non-ASCII caption text survives (plan saved as UTF-8)", got == "Soon I\u2019ll finally\nwear a white dress", repr(got))
+    # no output path: the file is named from the plan's (corrected) caption texts; render and verify agree on it
+    w = os.path.join(d, "work"); p = os.path.join(w, "plan_named.json")
+    named = dict(curly, captions=[curly["captions"][0], dict(curly["captions"][1], text="The white dress \U0001F470")])
+    check("still: draft leaves the output name to the captions", "path" not in P["output"], str(P["output"]))
+    json.dump(named, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+    code, out = sh(os.path.join(PIPE, "render.py"), p)
+    code2, out2 = sh(os.path.join(PIPE, "verify.py"), p) if not code else (code, out)
+    want = os.path.join(w, "Soon I\u2019ll finally wear a white dress - The white dress.mp4")
+    check("still: output named from captions (render + verify)", code == 0 and code2 == 0 and os.path.exists(want),
+          ascii(sorted(f for f in os.listdir(w) if f.startswith("Soon"))) + (out + out2)[-300:] * bool(code or code2))
 
 
 def case_short():
