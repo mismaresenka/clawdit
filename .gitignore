@@ -1,0 +1,9 @@
+# media and per-job output stay out of version control: git tracks the pipeline and its knowledge
+inbox/*
+!inbox/README.txt
+jobs/*
+!jobs/README.txt
+pipeline/tests/fixtures/
+pipeline/tests/_work/
+__pycache__/
+*.pyc

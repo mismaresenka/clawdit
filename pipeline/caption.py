@@ -1,0 +1,194 @@
+"""Caption fonts, font matching and caption rendering.
+
+match_font_lines(): renders each caption line in every bundled font and keeps the font whose letter
+shapes best match the reference's glyph masks (stroke weight, width and letterforms).
+render(): draws a caption block - one or more lines, optional plate(s), outline and shadow - to a
+transparent PNG at output scale, with every line placed and sized as in the reference.
+"""
+import os
+import numpy as np, cv2
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FONT_DIR = os.path.join(HERE, "fonts")
+
+# Open-licence fonts bundled in fonts/ (licences in fonts/licenses/). To add one: drop the file in
+# fonts/ and add an entry here; match_font_lines() then considers it automatically.
+FONTS = [
+    # condensed / sans
+    dict(name="Barlow Condensed Regular", path="BarlowCondensed-Regular.woff"),
+    dict(name="Barlow Condensed Medium", path="BarlowCondensed-Medium.woff"),
+    dict(name="Inter SemiBold", path="Inter-SemiBold.otf"),
+    dict(name="Inter Bold", path="Inter-Bold.otf"),
+    dict(name="Montserrat SemiBold", path="Montserrat-VF.ttf", axes={"Weight": 600}),
+    dict(name="Montserrat Bold", path="Montserrat-VF.ttf", axes={"Weight": 700}),
+    dict(name="DM Sans Bold", path="DMSans-VF.ttf", axes={"Weight": 700, "Optical size": 14}),
+    dict(name="Roboto Medium", path="Roboto-VF.ttf", axes={"Weight": 500, "Width": 100}),
+    dict(name="Roboto Bold", path="Roboto-VF.ttf", axes={"Weight": 700, "Width": 100}),
+    dict(name="Open Sans Bold", path="OpenSans-VF.ttf", axes={"Weight": 700, "Width": 100}),
+    # display
+    dict(name="Anton", path="Anton-Regular.ttf"),
+    dict(name="Archivo Black", path="ArchivoBlack-Regular.ttf"),
+    # serif
+    dict(name="Fraunces Bold", path="Fraunces-Bold.woff"),
+    dict(name="Fraunces Black", path="Fraunces-Black.woff"),
+    dict(name="Merriweather Black", path="Merriweather-Black.woff"),
+    dict(name="Source Serif 4 Black", path="SourceSerif4-Black.woff"),
+    dict(name="Playfair Display Black", path="PlayfairDisplay-Black.woff"),
+    dict(name="DM Serif Display", path="DMSerifDisplay-Regular.woff"),
+    dict(name="Young Serif", path="YoungSerif-Regular.woff"),
+    dict(name="Abril Fatface", path="AbrilFatface-Regular.woff"),
+    # typewriter
+    dict(name="Courier Prime Bold", path="CourierPrime-Bold.woff"),
+]
+DEFAULT_FONT = FONTS[0]
+
+
+def font_path(spec):
+    p = spec["path"]
+    return p if os.path.isabs(p) else os.path.join(FONT_DIR, p)
+
+
+def load_font(spec, size):
+    f = ImageFont.truetype(font_path(spec), size)
+    if spec.get("axes"):
+        axes = f.get_variation_axes()
+        names = [a["name"].decode() if isinstance(a["name"], bytes) else a["name"] for a in axes]
+        f.set_variation_by_axes([spec["axes"].get(n, a["default"]) for n, a in zip(names, axes)])
+    return f
+
+
+def text_mask(text, spec, size=120):
+    """Tight binary mask of the rendered text."""
+    f = load_font(spec, size)
+    l, t, r, b = f.getbbox(text, anchor="ls")
+    img = Image.new("L", (r - l + 8, b - t + 8), 0)
+    ImageDraw.Draw(img).text((4 - l, 4 - t), text, font=f, fill=255, anchor="ls")
+    a = np.array(img) > 127
+    ys, xs = np.where(a)
+    return a[ys.min():ys.max() + 1, xs.min():xs.max() + 1] if len(ys) else a
+
+
+def _score(text, spec, ref):
+    rh, rw = ref.shape; k = np.ones((3, 3), np.uint8)
+    m = text_mask(text, spec)
+    ar = np.log((m.shape[1] / m.shape[0]) / (rw / rh))
+    r = cv2.resize(m.astype(np.uint8) * 255, (rw, rh), interpolation=cv2.INTER_AREA) > 127
+    dref = cv2.dilate(ref.astype(np.uint8), k) > 0
+    dr = cv2.dilate(r.astype(np.uint8), k) > 0
+    prec = (r & dref).sum() / max(1, r.sum()); rec = (ref & dr).sum() / max(1, ref.sum())
+    ink = np.log(max(1, r.sum()) / max(1, ref.sum()))          # stroke weight
+    f = 2 * prec * rec / max(1e-6, prec + rec)
+    return float(f - 1.5 * abs(ar) - 0.5 * abs(ink))
+
+
+def match_font_lines(lines):
+    """lines: [(text, glyph mask)] of one caption. Returns (best font spec, [(score, name)])."""
+    scores = []
+    for spec in FONTS:
+        try:
+            vals = [(_score(t, spec, m > 0), m.shape[1]) for t, m in lines if t.strip() and m.size]
+        except Exception:
+            continue
+        if vals:
+            scores.append((round(sum(v * w for v, w in vals) / sum(w for _, w in vals), 3), spec["name"]))
+    scores.sort(reverse=True)
+    best = next(s for s in FONTS if s["name"] == scores[0][1]) if scores else DEFAULT_FONT
+    return best, scores
+
+
+def match_font(text, glyph_mask):
+    return match_font_lines([(text, glyph_mask)])
+
+
+def _size_for_width(font, text, target_w):
+    lo, hi = 4, 800
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        l, t, r, b = load_font(font, mid).getbbox(text, anchor="ls")
+        if r - l <= target_w: lo = mid
+        else: hi = mid - 1
+    return lo
+
+
+def render(text, ref_style, scale, out_png, font=None, supersample=4):
+    """ref_style: caption style from ref_analysis.json; scale: output_px / reference_px.
+    Every line keeps its reference position and width; one font size is used for the whole block.
+    Returns (png_path, width, height); the PNG is centred on the caption's centre (the plate
+    centre for a single boxed line or a block box, otherwise the centre of all the glyphs)."""
+    font = font or ref_style.get("font") or DEFAULT_FONT
+    s = scale * supersample
+    texts = text.split("\n")
+    ref_lines = ref_style.get("lines") or [dict(text=text, glyph_bbox=ref_style.get("glyph_bbox") or ref_style["text_bbox"],
+                                                **({k: ref_style[k] for k in ("plate_bbox",) if k in ref_style}))]
+    if len(ref_lines) != len(texts):   # text edited into a different number of lines: stack evenly in the block
+        ux, uy, uw, uh = ref_style.get("glyph_bbox") or ref_style["text_bbox"]
+        lh = uh / len(texts)
+        ref_lines = [dict(text=t, glyph_bbox=[ux, uy + i * lh, uw, lh * 0.8]) for i, t in enumerate(texts)]
+    # one size for the block: the median of the sizes that make each line as wide as in the reference
+    sizes = [_size_for_width(font, t, rl["glyph_bbox"][2] * s) for t, rl in zip(texts, ref_lines) if t.strip()]
+    f = load_font(font, int(np.median(sizes)) if sizes else 40)
+    outline = ref_style.get("outline"); shadow = ref_style.get("shadow")
+    sw = int(round(outline["width"] * s)) if outline else 0
+    plate = ref_style.get("plate"); mode = ref_style.get("plate_mode", "per_line" if plate else None)
+
+    # canvas: union of the glyph boxes (and plates), in reference pixels
+    boxes = [rl["glyph_bbox"] for rl in ref_lines]
+    if plate:
+        boxes += [rl["plate_bbox"] for rl in ref_lines if "plate_bbox" in rl] + ([ref_style["plate_bbox"]] if "plate_bbox" in ref_style else [])
+    x0 = min(b[0] for b in boxes); y0 = min(b[1] for b in boxes)
+    x1 = max(b[0] + b[2] for b in boxes); y1 = max(b[1] + b[3] for b in boxes)
+    margin = 0 if plate else max(4, (y1 - y0) * 0.25 / len(ref_lines) + (outline["width"] if outline else 0) + (shadow["offset"] if shadow else 0))
+    ox, oy = x0 - margin, y0 - margin
+    W, H = int(round((x1 - x0 + 2 * margin) * s)), int(round((y1 - y0 + 2 * margin) * s))
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    to_px = lambda x, y: ((x - ox) * s, (y - oy) * s)
+
+    if plate:
+        d = ImageDraw.Draw(img)
+        col = tuple(ref_style["plate_color"]) + (255,)
+        rad = ref_style.get("corner_radius", 0) * s
+        plates = [ref_style["plate_bbox"]] if mode == "block" and "plate_bbox" in ref_style else [rl["plate_bbox"] for rl in ref_lines if "plate_bbox" in rl]
+        for pb in plates:
+            (a, b), (c, e) = to_px(pb[0], pb[1]), to_px(pb[0] + pb[2], pb[1] + pb[3])
+            d.rounded_rectangle([a, b, c - 1, e - 1], radius=int(rad), fill=col)
+
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(layer)
+    shadow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0)) if shadow else None
+    fill = tuple(ref_style["text_color"]) + (255,)
+    for t, rl in zip(texts, ref_lines):
+        if not t.strip(): continue
+        gx, gy, gw, gh = rl["glyph_bbox"]
+        l, tp, r, b = f.getbbox(t, anchor="ls")
+        tw, th = r - l, b - tp
+        cxp, cyp = to_px(gx + gw / 2, gy + gh / 2)
+        align = ref_style.get("align", "center")
+        if align == "left": X = to_px(gx, 0)[0]
+        elif align == "right": X = to_px(gx + gw, 0)[0] - tw
+        else: X = cxp - tw / 2
+        pos = (X - l, cyp - th / 2 - tp)
+        kw = dict(font=f, anchor="ls")
+        if outline:
+            kw.update(stroke_width=sw, stroke_fill=tuple(outline["color"]) + (255,))
+        if shadow_layer is not None:
+            o = shadow["offset"] * s
+            ImageDraw.Draw(shadow_layer).text((pos[0] + o, pos[1] + o), t, fill=(0, 0, 0, int(255 * shadow.get("opacity", 0.45))), **kw)
+        d.text(pos, t, fill=fill, **kw)
+    if shadow_layer is not None:
+        img = Image.alpha_composite(img, shadow_layer.filter(ImageFilter.GaussianBlur(max(1, s))))
+    img = Image.alpha_composite(img, layer)
+    img = img.resize((max(1, round(W / supersample)), max(1, round(H / supersample))), Image.LANCZOS)
+    img.save(out_png)
+    return out_png, img.width, img.height
+
+
+def anchor_box(ref_style):
+    """The reference box whose centre the rendered PNG is centred on (matches render()'s canvas)."""
+    lines = ref_style.get("lines") or [dict(glyph_bbox=ref_style.get("glyph_bbox") or ref_style["text_bbox"],
+                                            **({"plate_bbox": ref_style["plate_bbox"]} if "plate_bbox" in ref_style else {}))]
+    boxes = [l["glyph_bbox"] for l in lines]
+    if ref_style.get("plate"):
+        boxes += [l["plate_bbox"] for l in lines if "plate_bbox" in l] + ([ref_style["plate_bbox"]] if "plate_bbox" in ref_style else [])
+    x0 = min(b[0] for b in boxes); y0 = min(b[1] for b in boxes)
+    x1 = max(b[0] + b[2] for b in boxes); y1 = max(b[1] + b[3] for b in boxes)
+    return [x0, y0, x1 - x0, y1 - y0]

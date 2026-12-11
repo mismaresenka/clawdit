@@ -1,0 +1,44 @@
+# Learnings
+
+Situations met on real jobs and how they were solved. Read this before each job, and add an entry
+whenever something new comes up. Newest at the bottom.
+
+Format: **situation**: what was done. *(pipeline change, if any)*
+
+- **Raw take recorded narrower than 9:16 (1576×3838, cropped on the phone)**: a 9:16 crop keeps
+  only 73% of the height. Set `reframe.y` around 0.15 so the head stays in frame, and move the
+  caption above the head with `center` [0.5, 0.16].
+- **The model turning and posing was flagged as "camera handling", so no candidates came back**:
+  camera movement is now measured by tracking the background, separately from her movement.
+  *(motion.camera_step, align.CAM_HANDLING)*
+- **Plain white caption over busy, bright footage went undetected after the first second**: added
+  a colour-based text finder that reads a clean text mask. *(textfind.propose_colour)*
+- **OCR misreads: "|" for "I", "Pl"/"Pll" for "I'll", "a." for "a", "ts" for "is"**: fixed
+  automatically where it's safe *(textfind.clean)*. Always read the caption crop yourself; OCR is
+  only a draft.
+- **One caption split into duplicate entries (a missed frame broke it up)**: lines are grouped
+  across unread frames and merged by place and time. *(analyze_ref events/merge)*
+- **Two-line caption ("Soon I'll finally / wear a white dress") read as one garbled line**: lines
+  are now grouped into caption blocks, rendered line by line in their reference positions.
+  *(analyze_ref.group_blocks, caption.render)*
+- **Caption fonts: condensed sans, geometric bold, heavy outlined serif**: the font is matched
+  automatically against the bundled set. The outline is detected and drawn; serif fonts were
+  added. *(caption.FONTS, outline detection)*
+- **Reference shot is a still photo, and the raw take is a short video (3 frames shorter than the
+  shot)**: hold the best single frame. Its length doesn't matter. *(shot kind "still", frames.py,
+  mode hold)*
+- **Raw take shorter than a video shot**: trim the timeline start (first shot, up to 15 frames),
+  retime, or pad. prepare recommends one. *(align.short_take_options, render/verify modes,
+  timeline)*
+- **Meme insert carries the reference's burned-in caption**: plain text is left as burned in; a
+  boxed caption is redrawn exactly over its own plate. The insert's frames are verified against
+  the reference.
+- **Fast-changing footage (flashing, noise, strobe) produced false cuts on every frame**: a cut
+  must now stand out from the frames around it. *(analyze_ref cuts, verify cut check)*
+- **FFmpeg crashed on text drawing on Windows (missing fontconfig file)**: the pipeline never uses
+  ffmpeg drawtext. Labels are drawn with OpenCV and captions with Pillow.
+- **Tesseract installed but not found on Windows**: it is now found automatically in its default
+  install folder. The `TESSERACT_CMD` environment variable overrides that.
+- **Files copied into the inbox (rather than moved) all got the same timestamp**: the sorter
+  can't pair them by time, so pair them by eye in `_groups.json`. Download straight into `inbox/`
+  or move files instead.

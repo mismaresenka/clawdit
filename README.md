@@ -1,0 +1,61 @@
+# Reel studio
+
+Recreates viral reference reels from the model's raw takes. The output matches the reference's
+cuts, length, on-screen captions and original audio, and every render is checked automatically.
+Claude Code runs it end to end, makes the editing decisions itself, and improves the pipeline when
+it meets a situation the pipeline can't handle yet.
+
+## One-time setup
+1. Install FFmpeg and Tesseract:
+   - macOS: `brew install ffmpeg tesseract`
+   - Windows: `winget install Gyan.FFmpeg`, plus the Tesseract installer from UB Mannheim (found
+     automatically in its default folder).
+   - Linux: `sudo apt install ffmpeg tesseract-ocr`
+2. Run `pip install -r requirements.txt`
+3. Set your browser's download folder to `reel-studio/inbox`, or move files there; don't copy.
+4. Optional but recommended: run `git init && git add -A && git commit -m baseline`, so every
+   pipeline improvement Claude makes can be undone.
+5. Check the install: `python pipeline/tests/run_tests.py` should end with all tests passed.
+
+## Daily use
+Download references and raw clips into `inbox/` without renaming them, then tell Claude Code
+`process the inbox`. Each job ends up with `jobs/<job>/work/recreated.mp4` (the deliverable) and
+`recreated_review.mp4` (reference and output side by side). The report lists every decision it
+made and how to change it.
+
+## What it handles
+- **Pairing:** references and raw takes paired by download page and time, with a visual check.
+- **Shots:** each shot is matched to the stretch of the take that follows it.
+- **Still-photo shots:** the best single frame is held. It must be sharp, with eyes open, no
+  blur, and the face in frame.
+- **Short takes:** the timeline start is trimmed, the take is slowed down, or its last frame is
+  held, whichever is least noticeable.
+- **Inserts and memes:** the reference's own frames are reused, burned-in captions included.
+- **Captions:** single or multi-line, boxed or plain, with outlines and shadows. The font is
+  matched automatically against 21 bundled open-licence fonts.
+- **Framing:** narrow takes are reframed, and captions stay clear of Instagram's header.
+- **Checks:** frame-exact length, the reference audio, each shot's source frames, cuts and caption
+  timing.
+
+## When something new comes up
+Claude follows the improvement protocol in `.claude/skills/recreate-reel/SKILL.md`:
+1. Write a general fix.
+2. Add a test that reproduces the situation.
+3. Run the whole suite, which must pass.
+4. Commit, and note it in `LEARNINGS.md`.
+5. Finish the job.
+
+It asks you only about true blockers (no usable footage, a file it can't identify, or something
+only you can provide), at the end, after delivering everything else.
+
+## Running it by hand
+```
+python pipeline/sort_inbox.py [--apply]          # group the inbox into jobs
+python pipeline/prepare.py jobs/<job>            # analyze, choose fills, write work/plan.draft.json
+python pipeline/render.py jobs/<job>/work/plan.json
+python pipeline/verify.py jobs/<job>/work/plan.json
+python pipeline/tests/run_tests.py               # regression suite
+```
+
+Fonts: SIL Open Font License (`pipeline/fonts/licenses/`). Face model: OpenCV YuNet, MIT
+(`pipeline/models/`).

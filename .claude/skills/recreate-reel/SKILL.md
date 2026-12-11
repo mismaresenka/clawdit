@@ -1,0 +1,109 @@
+---
+name: recreate-reel
+description: Recreate viral reference reels from the model's raw takes - sort a mixed inbox/ into jobs, match cuts, length, captions and reference audio, verify, and deliver finished videos without waiting for decisions. Use when asked to process the inbox, or to recreate, edit or redo a job/reel.
+---
+
+# Recreate reels
+
+You are the editor. The user expects finished videos when you're done, not questions. Code measures,
+cuts and checks; you make every judgment call, write it down, and keep going. When the pipeline
+can't do something a job needs, you improve the pipeline (protocol below) and carry on.
+
+Run every command from the project root, using `python` or `python3`, whichever exists.
+
+## Autonomy rules
+1. **Decide, record, continue.** When something is unclear, pick the option that looks closest to
+   the reference. Write the choice, the reason and the alternative into the plan's `notes`, and
+   list it in your report so the user can flip it later. Don't stop to ask.
+2. **A shot is never left empty, and a job never ends without a video.** If no option is good, use
+   the least noticeable one and flag it.
+3. **Ask only for true blockers**, and only after finishing everything else, all questions together
+   in your final report:
+   - No usable footage for a shot she performed: no take at all, an unreadable file, or a take that
+     shows something else entirely. Inserts can always use the reference.
+   - You can't tell which file is the reference, even after looking at the files.
+   - It needs something only the user has: new footage, a paid font, an account.
+   - It would delete or overwrite the user's own files.
+   Everything else is yours to decide: short takes, still shots, odd captions, fonts, framing, and
+   verify failures.
+4. **Rules that block progress get solved, not obeyed into a dead end.** Check the playbook, then
+   `LEARNINGS.md`. If neither covers it, extend the pipeline.
+
+## Steps
+0. **Inbox** (when asked to process the inbox): run `python pipeline/sort_inbox.py`, open
+   `inbox/_groups.png`, and check that each raw take recreates its row's reference. Fix wrong
+   rows in `inbox/_groups.json`. For rows marked "no usable download times", pair the files by eye.
+   Then run `python pipeline/sort_inbox.py --apply` and do steps 1–8 for every new job.
+1. Read `LEARNINGS.md`, which lists situations already solved.
+2. Run `python pipeline/prepare.py jobs/<name>`. It prints, per shot, the kind (video or still
+   photo), a strategy, ranked candidates with reasons and sheets, and the captions. It also writes
+   `work/plan.draft.json`, which already renders.
+3. **Review every shot** using `work/sheets/ref_shots.png` and the candidate sheets:
+   - She performed it, or it's an insert (meme, stock, other people)? Inserts get
+     `"source": "reference"`.
+   - Video shot: `<shot>_cand<N>.png` shows the reference (top) against what each candidate would
+     show (bottom). Pick by action match. The score is only a hint.
+   - Still photo: `<shot>_stills.png` shows the reference and the best frames. Pick the frame
+     whose pose and expression match best, with eyes open and no blur. Never pick a blink or a
+     half-turn.
+4. **Captions.** OCR is a first draft and the crop image is the truth. Open each
+   `work/captions/caption_NN.png` and read it yourself. Set `"text"` exactly as shown, using
+   `\n` between lines, and keep punctuation and emojis. If the crop clearly looks like a different
+   bundled font, set `"font"`. If you can see a caption in the reference that OCR missed, add it
+   to the plan with `style` copied from a similar caption, plus `start_frame` and `end_frame`.
+   Find frame numbers by extracting frames with ffmpeg.
+5. **Write `work/plan.json`**, starting from the draft. Every choice gets a line in `notes`.
+6. Run `python pipeline/render.py jobs/<name>/work/plan.json`, then
+   `python pipeline/verify.py jobs/<name>/work/plan.json`. If a check fails, fix the plan and
+   render again, up to 3 times. If a check itself is wrong for a new situation (a false failure),
+   that is a pipeline gap: use the improvement protocol. Never ignore a failure or weaken a check.
+7. **Look at the result.** Extract one frame per shot plus the first frame after each cut, and
+   check them: the caption doesn't cover a face, the subject is in frame, and no frame looks broken.
+   Fix the plan if needed.
+8. **Report.** Give the output and review video paths and the verify result. Add a decisions
+   table (shot or caption → what you chose → why → the alternative) and anything worth a quick
+   human look. Mention pipeline changes you made, and put any questions for the user last.
+9. **Learn.** If anything was new, add it to `LEARNINGS.md`: the situation, what you did, and
+   whether the pipeline changed.
+
+## Playbook
+| Situation | Do this |
+|---|---|
+| Reference shot is a still photo | `mode: hold`, with the best frame from the stills sheet. A take of any length works. |
+| Take longer than the shot | `mode: trim`; pick the window from the sheets. |
+| Take shorter than a video shot | In order of preference: on the first shot and up to 15 frames short, `"timeline": {"trim_start": N}`, which starts the video and audio N frames later. Up to ×1.15 slower, `mode: retime`. Up to 6 frames short, `pad_end` (holds the last frame). Up to ×1.35, retime and flag it. Beyond that, combine trim_start with retime, or for an insert use `reference`. |
+| Two shots would use the same take frames | One of them is probably an insert; check the sheets. |
+| Candidate marked `CAMERA HANDLED` | Prefer clean windows. If there are none, use the least handled one and flag it. Her own movement is never flagged. |
+| Take narrower than 9:16 (e.g. 1576×3838) | `reframe.y` so the head and the caption both fit, and the caption's `center` above the head. |
+| Caption missing, duplicated or misread | Fix it in the plan (step 4). Two entries for one caption: keep one and widen its frames. |
+| No bundled font is close | Add an open-licence font (improvement protocol): Google Fonts via `npm pack @fontsource/<name>`, which contains `.woff` files. Put the file in `pipeline/fonts/` and add an entry to `FONTS` in `pipeline/caption.py`. |
+| Inserts with burned-in captions | Handled automatically: plain text stays as burned in; a boxed caption is redrawn over its own plate. |
+
+Plan fields per segment: `shot`, `source` (a raw file relative to `work/`, or `"reference"`),
+`mode` (`trim`, `hold` or `retime`), `source_in_frame`, `source_out_frame` (retime only),
+`pad_start`/`pad_end` (trim only), `reframe` `{x, y, zoom}`, and `interpolate: "blend"`
+(smoother slow motion).
+Plan level: `timeline` `{trim_start, trim_end}` and `notes`.
+Per caption: `id`, `text`, `font` (a bundled name or a path), `center` `[x, y]`, and
+`start_frame`/`end_frame`. For a new caption, add `style` too.
+
+## Improving the pipeline
+Use this when a job needs something the plan can't express, or a check is wrong for a situation
+it never met.
+1. Make sure it's a real gap, not something a plan field already handles.
+2. If the project isn't a git repository, run `git init` and commit everything first, so any
+   change can be undone.
+3. Write a general fix in `pipeline/`: a feature or a rule, never a hack tied to one job's file
+   names or frame numbers.
+4. Add a fixture and a test case that reproduce the situation, in
+   `pipeline/tests/make_fixtures.py` and `run_tests.py`.
+5. Run `python pipeline/tests/run_tests.py` (about 2 minutes). Everything must pass. If you can't
+   make it pass, revert with `git checkout -- pipeline` and use the best plan-level workaround
+   instead.
+6. Commit with a message like `pipeline: <what> (seen in <job>)`. If the analysis output
+   changed, bump `ANALYSIS_VERSION` in `analyze_ref.py`. Add the case to `LEARNINGS.md`.
+7. Re-run the job with the improved pipeline.
+
+Guardrails: never delete or weaken a verify check to get a pass, and never modify the user's source
+media. pip and npm packages are fine if you mention them in the report; don't install system
+software without asking.

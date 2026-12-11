@@ -1,0 +1,206 @@
+"""Check a rendered recreation against its reference and plan. Exit code 1 if any check fails.
+
+Checks: frame count/fps/resolution; audio bit-identical to the reference (or, when the plan trims the
+timeline, the same sound as the matching stretch of the reference); each segment shows exactly the
+planned source frames for its mode - trim, hold, retime (offset search +-3 frames); no unplanned cuts;
+captions on screen exactly in their frame ranges. Also writes a side-by-side review video.
+
+usage: python3 -I verify.py PLAN.json
+"""
+import sys, os, json, subprocess
+import numpy as np, cv2
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from motion import probe, frames
+
+
+def md5_audio(path):
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-c", "copy", "-f", "md5", "-"],
+                       capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def pcm(path, start=None, end=None, rate=16000):
+    cmd = ["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(rate)]
+    if start is not None: cmd += ["-af", "atrim=start=%f:end=%f" % (start, end)]
+    cmd += ["-f", "s16le", "-"]
+    return np.frombuffer(subprocess.run(cmd, capture_output=True).stdout, np.int16).astype(np.float32)
+
+
+def small(path, width=96):
+    return np.array(list(frames(path, width=width)), dtype=np.float32)
+
+
+def main(plan_path):
+    plan = json.load(open(plan_path)); base = os.path.dirname(os.path.abspath(plan_path))
+    rel = lambda p: p if os.path.isabs(p) else os.path.join(base, p)
+    A = json.load(open(rel(plan["analysis"])))
+    out_path = rel(plan["output"]["path"])
+    R = json.load(open(os.path.splitext(out_path)[0] + "_render.json"))
+    results = []
+    def check(name, ok, detail):
+        results.append(dict(check=name, ok=bool(ok), detail=detail))
+        print("%s  %-28s %s" % ("PASS" if ok else "FAIL", name, detail))
+
+    po = probe(out_path)
+    out_frames = int(subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+                                     "stream=nb_read_frames", "-of", "csv=p=0", out_path],
+                                    capture_output=True, text=True).stdout.strip())
+    tl = R.get("timeline", {"trim_start": 0, "trim_end": 0}); t0, te = tl["trim_start"], tl["trim_end"]
+    expected = A["frames"] - t0 - te
+    check("frame count", out_frames == expected, "%d vs reference %d%s" % (out_frames, A["frames"],
+          " minus %d trimmed = %d" % (t0 + te, expected) if t0 + te else ""))
+    check("fps", abs(po["fps"] - A["fps"]) < 1e-3, "%.3f vs %.3f" % (po["fps"], A["fps"]))
+    check("resolution", (po["width"], po["height"]) == (plan["output"]["width"], plan["output"]["height"]),
+          "%dx%d" % (po["width"], po["height"]))
+    if not t0 and not te:
+        ma, mr = md5_audio(out_path), md5_audio(A["reference"])
+        check("audio = reference (bit-exact)", ma == mr and ma != "", "%s" % ma)
+    else:   # trimmed: same sound as the reference between the trim points
+        fps = A["fps"]; a_ = pcm(out_path); b_ = pcm(A["reference"], t0 / fps, (A["frames"] - te) / fps)
+        m = min(len(a_), len(b_)); best = (-1, 0)
+        for lag in range(-320, 321, 16):          # +-20 ms
+            x = a_[max(0, lag):m + min(0, lag)]; y = b_[max(0, -lag):m - max(0, lag)]
+            k = min(len(x), len(y))
+            if k > 1000:
+                c_ = float(np.corrcoef(x[:k], y[:k])[0, 1]); best = max(best, (c_, lag))
+        check("audio = reference (trimmed)", best[0] > 0.97,
+              "reference audio from %.3fs; correlation %.3f at %+.1f ms" % (t0 / fps, best[0], best[1] / 16))
+
+    # mask caption areas when comparing pictures
+    W, H = po["width"], po["height"]
+    O = small(out_path); h, w = O.shape[1:]
+    mask = np.ones((h, w), bool)
+    for c in R["captions"]:
+        x, y, bw, bh = c["box"]
+        mask[max(0, int(y / H * h) - 1):int((y + bh) / H * h) + 2, max(0, int(x / W * w) - 1):int((x + bw) / W * w) + 2] = False
+
+    boundaries, cache = [], {}
+    for seg in R["segments"]:
+        pos, n, mode = seg["pos"], seg["n"], seg["mode"]
+        boundaries.append(pos)
+        if mode == "reference":                    # reference frames, placed exactly as render.py did
+            px, py, fw, fh = seg.get("place", [0, 0, W, H])
+            key = ("reference", px, py, fw, fh)
+            if key not in cache:
+                tmp = os.path.join(base, "_verify_ref.mp4")
+                cx, cy, cw, ch = A["content_rect"]
+                vf = "crop=%d:%d:%d:%d,scale=%d:%d,pad=%d:%d:%d:%d:black,scale=%d:%d" % (cw, ch, cx, cy, fw, fh, W, H, px, py, w, h)
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", A["reference"], "-vf", vf,
+                                "-c:v", "libx264", "-crf", "12", "-preset", "veryfast", "-an", tmp], check=True)
+                cache[key] = small(tmp, width=w); os.remove(tmp)
+            S = cache[key]; a = seg["shot_frames"][0]; errs = {}
+            for off in range(-3, 4):
+                idx = np.arange(n) + a + off
+                if idx.min() < 0 or idx.max() >= len(S): continue
+                errs[off] = float(np.abs(O[pos:pos + n] - S[idx])[:, mask].mean())
+            best = min(errs, key=errs.get); fmt = lambda o: "%.2f" % errs[o] if o in errs else "n/a"
+            check("segment %s (reference)" % seg["shot"], best == 0 and errs[0] < 8,
+                  "best offset %+d (mean abs err %s at 0, %s at -1, %s at +1)" % (best, fmt(0), fmt(-1), fmt(1)))
+            continue
+        sp = rel(seg["source"])
+        r = seg.get("reframe", {}); z = float(r.get("zoom", 1.0)); rx, ry = r.get("x", 0.5), r.get("y", 0.5)
+        key = (sp, z, rx, ry)
+        if key not in cache:   # source frames through the same fill crop and reframe as render.py, small
+            tmp = os.path.join(base, "_verify_src.mp4")
+            vf = ("scale=%d:%d:force_original_aspect_ratio=increase:flags=lanczos,crop=%d:%d:(iw-%d)*%s:(ih-%d)*%s,scale=%d:%d"
+                  % (round(W * z), round(H * z), W, H, W, rx, H, ry, w, h))
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", sp, "-vf", vf,
+                            "-c:v", "libx264", "-crf", "12", "-preset", "veryfast", "-an", tmp], check=True)
+            cache[key] = small(tmp, width=w); os.remove(tmp)
+        S = cache[key]; a = int(seg["source_in_frame"]); k = np.arange(n)
+        if mode == "hold":
+            maps = {"held frame": lambda off: np.full(n, a + off)}
+        elif mode == "retime":
+            span = int(seg["source_out_frame"]) - a
+            maps = {"floor": lambda off: a + off + np.floor(k * span / n).astype(int),
+                    "nearest": lambda off: a + off + np.minimum(span - 1, np.round(k * span / n).astype(int))}
+        else:
+            ps, m = seg.get("pad_start", 0), seg.get("take_frames", n)
+            maps = {"trim": lambda off: a + off + np.clip(k - ps, 0, m - 1)}
+        errs = {}
+        for off in range(-3, 4):
+            for name, fn in maps.items():
+                idx = fn(off)
+                if idx.min() < 0 or idx.max() >= len(S): continue
+                e_ = float(np.abs(O[pos:pos + n] - S[idx])[:, mask].mean())
+                if off not in errs or e_ < errs[off][0]: errs[off] = (e_, name)
+        best = min(errs, key=lambda o: errs[o][0])
+        fmt = lambda o: "%.2f" % errs[o][0] if o in errs else "n/a"
+        check("segment %s (%s)" % (seg["shot"], mode), best == 0 and errs[0][0] < 8,
+              "best offset %+d (mean abs err %s at 0, %s at -1, %s at +1)%s" % (best, fmt(0), fmt(-1), fmt(1),
+              "" if errs.get(0, (99,))[0] < 8 else " - output does not match the source frames"))
+
+    # unplanned cuts
+    hist = []
+    for f in O:
+        hh = cv2.calcHist([f.astype(np.uint8)], [0], mask.astype(np.uint8), [32], [0, 256]); cv2.normalize(hh, hh); hist.append(hh)
+    hd = np.array([0.0] + [cv2.compareHist(hist[i - 1], hist[i], cv2.HISTCMP_BHATTACHARYYA) for i in range(1, len(hist))])
+    jumps = []
+    for i in range(1, len(hd)):
+        nb = np.concatenate([hd[max(1, i - 5):i], hd[i + 1:i + 6]])
+        if hd[i] > 0.35 and (not len(nb) or hd[i] > 2.5 * np.median(nb) + 0.05) and (not jumps or i - jumps[-1] > 3):
+            jumps.append(i)
+    unplanned = [j for j in jumps if j not in boundaries]
+    check("no unplanned cuts", not unplanned, "cuts at %s, planned %s" % (jumps, boundaries[1:]))
+
+    # captions on screen exactly in their ranges. Two tests, either is enough: the caption's own
+    # pixels match what was drawn (solid parts of the caption image), or its edges show up in the
+    # frame. Pixels catch low-contrast text (white on yellow); edges catch everything else.
+    from PIL import Image
+    sob = lambda g: cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3))
+    exp = []
+    for c in R["captions"]:
+        x, y, bw, bh = c["box"]
+        im = np.array(Image.open(c["png"]).convert("RGBA")).astype(np.float32)
+        a = im[..., 3:4] / 255
+        x0, y0, x1, y1 = max(0, x), max(0, y), min(W, x + bw), min(H, y + bh)
+        im = im[y0 - y:y1 - y, x0 - x:x1 - x]; a = a[y0 - y:y1 - y, x0 - x:x1 - x]
+        comp = cv2.cvtColor((im[..., :3] * a + 128 * (1 - a)).astype(np.uint8), cv2.COLOR_RGB2GRAY)
+        e_ = sob(comp).ravel()
+        solid = cv2.erode((a[..., 0] > 0.99).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        exp.append(dict(box=(x0, y0, x1, y1), edges=(e_ - e_.mean()) / (e_.std() + 1e-6), solid=solid,
+                        colour=im[..., :3][..., ::-1][solid], corr=[], diff=[]))
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", out_path, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE)
+    while True:
+        buf = proc.stdout.read(W * H * 3)
+        if len(buf) < W * H * 3: break
+        f = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+        for e in exp:
+            x0, y0, x1, y1 = e["box"]; reg = f[y0:y1, x0:x1]
+            o = sob(cv2.cvtColor(reg, cv2.COLOR_BGR2GRAY).astype(np.float32)).ravel()
+            e["corr"].append(float(np.mean(e["edges"] * (o - o.mean()) / (o.std() + 1e-6))))
+            e["diff"].append(float(np.abs(reg[e["solid"]].astype(np.float32) - e["colour"]).mean()) if e["solid"].any() else 255.0)
+    proc.wait()
+    for c, e in zip(R["captions"], exp):
+        s, en = c["frames"]; corr, diff = np.array(e["corr"]), np.array(e["diff"])
+        on = (corr > 0.35) | (diff < 28)
+        expect = np.zeros(len(on), bool); expect[s:en] = True
+        care = np.ones(len(on), bool)
+        for a_, b_ in c.get("burned_in", []): care[a_:b_] = False; expect[a_:b_] = False
+        bad = np.where((on != expect) & care)[0]
+        if not expect.any() and not len(bad):
+            check("caption '%s'" % c["text"][:24].replace("\n", " / "), True,
+                  "only over reference frames %s, which keep their own burned-in caption (checked with the segment)" % c["burned_in"])
+            continue
+        detail = ("on screen frames %d-%d (planned %d-%d); pixel diff %.0f on / %.0f off, edge match %.2f on / %.2f off" % (
+            np.argmax(on), len(on) - np.argmax(on[::-1]), s, en,
+            diff[expect].mean() if expect.any() else 0, diff[~expect].mean() if (~expect).any() else 0,
+            corr[expect].mean() if expect.any() else 0, corr[~expect].mean() if (~expect).any() else 0)) if on.any() else \
+            "never visible (pixel diff %.0f, edge match %.2f)" % (diff.mean(), corr.mean())
+        if len(bad): detail += "; mismatched frames: %s" % ([int(b) for b in bad[:8]] + (["..."] if len(bad) > 8 else []))
+        if c.get("burned_in"): detail += "; reference frames %s keep their own burned-in caption" % c["burned_in"]
+        check("caption '%s'" % c["text"][:24].replace("\n", " / "), not len(bad), detail)
+
+    # side-by-side review video
+    review = os.path.splitext(out_path)[0] + "_review.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", A["reference"], "-i", out_path, "-filter_complex",
+                    "[0:v]scale=-2:960[a];[1:v]scale=-2:960[b];[a][b]hstack=inputs=2[v]", "-map", "[v]", "-map", "1:a",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "copy", review], check=True)
+    json.dump(results, open(os.path.splitext(out_path)[0] + "_verify.json", "w"), indent=2)
+    failed = [r for r in results if not r["ok"]]
+    print("\n%d/%d checks passed. review video: %s" % (len(results) - len(failed), len(results), review))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

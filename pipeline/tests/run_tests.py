@@ -1,0 +1,133 @@
+"""Regression tests for the whole pipeline. Run after ANY change to pipeline/ and before using it on a
+job:   python pipeline/tests/run_tests.py          (about 3-4 minutes)
+       python pipeline/tests/run_tests.py still    (only cases whose name contains "still")
+Exit code 0 = all passed. Fixtures are generated once into pipeline/tests/fixtures/.
+
+Each case: copy the fixture into tests/_work/<case>/, run prepare.py, check the analysis and the draft
+plan, render it, run verify.py. Extra variants force other fill modes on the same media.
+When you teach the pipeline something new, add a fixture + case here that reproduces the situation.
+"""
+import os, sys, json, shutil, subprocess, time, difflib, re
+HERE = os.path.dirname(os.path.abspath(__file__))
+PIPE = os.path.dirname(HERE)
+PY = sys.executable
+FIX = os.path.join(HERE, "fixtures"); WORK = os.path.join(HERE, "_work")
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print("%s  %-46s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
+
+
+def sh(*args):
+    r = subprocess.run([PY, "-I", *args], capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+def norm(t): return re.sub(r"[^a-z0-9]", "", t.lower())
+
+
+def similar(a, b): return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio()
+
+
+def job(case):
+    d = os.path.join(WORK, case)
+    shutil.rmtree(d, ignore_errors=True); shutil.copytree(os.path.join(FIX, case), d)
+    code, out = sh(os.path.join(PIPE, "prepare.py"), d)
+    check("%s: prepare runs" % case, code == 0, "" if code == 0 else out[-400:])
+    if code: return None, None, None
+    w = os.path.join(d, "work")
+    return d, json.load(open(os.path.join(w, "ref_analysis.json"))), json.load(open(os.path.join(w, "plan.draft.json")))
+
+
+def render_verify(case, plan, label):
+    w = os.path.join(WORK, case, "work"); p = os.path.join(w, "plan_%s.json" % label)
+    plan = dict(plan, output=dict(plan["output"], path="out_%s.mp4" % label))
+    json.dump(plan, open(p, "w"), indent=2)
+    code, out = sh(os.path.join(PIPE, "render.py"), p)
+    if code:
+        check("%s/%s: render" % (case, label), False, out[-400:]); return
+    code, out = sh(os.path.join(PIPE, "verify.py"), p)
+    fails = [l for l in out.splitlines() if l.startswith("FAIL")]
+    summary = next((l for l in out.splitlines() if "checks passed" in l), "").split(". review")[0]
+    check("%s/%s: render + verify" % (case, label), code == 0, summary + ("; " + " | ".join(fails) if fails else ""))
+
+
+def case_trim():
+    d, A, P = job("case_trim")
+    if not A: return
+    check("trim: one video shot", [s["kind"] for s in A["shots"]] == ["video"], str([(s["id"], s["kind"]) for s in A["shots"]]))
+    c = A["captions"]
+    check("trim: one boxed caption, full length", len(c) == 1 and c[0]["style"].get("plate") and c[0]["start_frame"] == 0
+          and c[0]["end_frame"] == A["frames"], str([(x["text"], x["start_frame"], x["end_frame"], x["style"].get("plate")) for x in c]))
+    check("trim: caption text", c and similar(c[0]["text"], "Hello there friends") > 0.85, c and c[0]["text"])
+    check("trim: font is condensed", c and "Condensed" in c[0]["style"]["font"]["name"], c and c[0]["style"]["font"]["name"])
+    check("trim: draft uses trim", P["segments"][0].get("mode") == "trim", str(P["segments"]))
+    render_verify("case_trim", P, "draft")
+
+
+def case_still():
+    d, A, P = job("case_still")
+    if not A: return
+    kinds = [s["kind"] for s in A["shots"]]
+    check("still: shots = still photo + video", kinds == ["still", "video"], str([(s["id"], s["kind"], s["frames"]) for s in A["shots"]]))
+    c = A["captions"]
+    multi = [x for x in c if "\n" in x["text"]]
+    check("still: two-line caption is one block", len(multi) == 1 and similar(multi[0]["text"], "Soon I will finally wear a white dress") > 0.8,
+          str([x["text"] for x in c]))
+    check("still: outline detected", bool(multi) and bool(multi[0]["style"].get("outline")), multi and str(multi[0]["style"].get("outline")))
+    check("still: serif font matched", bool(multi) and any(k in multi[0]["style"]["font"]["name"] for k in ("Fraunces", "Serif", "Merriweather", "Playfair", "Young")),
+          multi and multi[0]["style"]["font"]["name"])
+    single = [x for x in c if "\n" not in x["text"]]
+    check("still: insert caption", len(single) == 1 and similar(single[0]["text"], "The white dress") > 0.8, str([x["text"] for x in single]))
+    segs = P["segments"]
+    check("still: draft holds a frame for the photo", segs[0].get("mode") == "hold", str(segs[0]))
+    check("still: draft reuses the reference for the insert", segs[1].get("source") == "reference", str(segs[1]))
+    check("still: stills sheet made", os.path.exists(os.path.join(d, "work", "sheets", "shot00_stills.png")))
+    render_verify("case_still", P, "draft")
+
+
+def case_short():
+    d, A, P = job("case_short")
+    if not A: return
+    n = A["shots"][0]["frames"]
+    check("short: draft trims the timeline start", P.get("timeline", {}).get("trim_start") == 6, str(P.get("timeline")))
+    render_verify("case_short", P, "draft")
+    raw = P["segments"][0]["source"]
+    retime = dict(P); retime.pop("timeline", None)
+    retime["segments"] = [dict(shot="shot00", source=raw, mode="retime", source_in_frame=0, source_out_frame=n - 6)]
+    render_verify("case_short", retime, "retime")
+    pad = dict(P); pad.pop("timeline", None)
+    pad["segments"] = [dict(shot="shot00", source=raw, mode="trim", source_in_frame=0, pad_end=6)]
+    render_verify("case_short", pad, "pad")
+
+
+def case_inbox():
+    d = os.path.join(WORK, "case_inbox"); shutil.rmtree(d, ignore_errors=True)
+    inbox, jobs = os.path.join(d, "inbox"), os.path.join(d, "jobs"); os.makedirs(inbox); os.makedirs(jobs)
+    t = time.time() - 86400; truth = {}
+    for k, case in enumerate(["case_trim", "case_still", "case_short"]):
+        for j, fn in enumerate(sorted(os.listdir(os.path.join(FIX, case)))):
+            dst = os.path.join(inbox, fn); shutil.copy(os.path.join(FIX, case, fn), dst)
+            os.utime(dst, (t + k * 600 + j * 3, t + k * 600 + j * 3)); truth[fn] = case
+    code, out = sh(os.path.join(PIPE, "sort_inbox.py"), "--inbox", inbox, "--jobs", jobs)
+    G = json.load(open(os.path.join(inbox, "_groups.json"))) if code == 0 else {"groups": []}
+    ok = len(G["groups"]) == 3 and all(len({truth[f] for f in [g["reference"]] + g["raws"]}) == 1 for g in G["groups"])
+    check("inbox: files grouped into the right jobs", ok, "" if ok else out[-300:])
+
+
+def main():
+    want = sys.argv[1:]
+    if not os.path.exists(os.path.join(FIX, "case_short")):
+        subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
+    t = time.time()
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("inbox", case_inbox)]:
+        if not want or any(w in name for w in want): fn()
+    bad = [r for r in results if not r[1]]
+    print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

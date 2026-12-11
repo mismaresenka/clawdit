@@ -1,0 +1,196 @@
+"""Render an edit plan (JSON) with FFmpeg.
+
+Every segment takes its length from the reference shot it replaces, so the output has the
+reference's frame count (minus any frames the plan trims off the start or end of the timeline).
+Captions take their timing from the reference unless overridden. The reference audio is copied
+bit-for-bit, or cut to match when the timeline is trimmed.
+
+Segment modes (a segment fills one reference shot):
+  trim    (default) source_in_frame: use the take from that frame on; optional pad_start/pad_end
+          repeat the first/last frame that many times
+  hold    source_in_frame: freeze that single frame for the whole shot (reference shot is a photo)
+  retime  source_in_frame..source_out_frame (exclusive): stretched or squeezed to fill the shot
+          (slow motion when the take is shorter); optional "interpolate": "blend"
+  source "reference": reuse the reference's own frames (meme / insert shots)
+Plan-level "timeline": {"trim_start": N, "trim_end": M} drops N frames from the start / M from the
+end of the reference (video and audio together).
+
+usage: python3 -I render.py PLAN.json
+writes the video, <video>_render.json (what was rendered, frame by frame - verify.py reads it) and
+render_cmd.txt
+"""
+import sys, os, json, subprocess
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from caption import render as render_caption, FONTS, anchor_box
+from motion import probe
+
+IG_TOP_SAFE = 0.14   # top share of a 9:16 reel covered by Instagram's header UI
+
+
+def font_spec(f):
+    """Plan font override: a bundled font name ("DM Sans Bold"), a font file path, or a spec dict."""
+    if not f: return None
+    if isinstance(f, dict): return f
+    named = next((x for x in FONTS if x["name"].lower() == str(f).lower()), None)
+    return named or dict(path=f)
+
+
+def effective_segments(plan, A):
+    """Segments as rendered: output position, length, mode and source frames, after timeline trims."""
+    shots = {s["id"]: s for s in A["shots"]}
+    tl = plan.get("timeline", {}); t0 = int(tl.get("trim_start", 0)); t1 = A["frames"] - int(tl.get("trim_end", 0))
+    out, pos = [], 0
+    for seg in plan["segments"]:
+        shot = shots[seg["shot"]]
+        a, b = max(shot["start_frame"], t0), min(shot["end_frame"], t1)
+        if b <= a: continue
+        n = b - a
+        src = seg.get("source", "reference")
+        mode = "reference" if src == "reference" else seg.get("mode", "trim")
+        e = dict(seg, shot_frames=[a, b], pos=pos, n=n, mode=mode, ref_offset=a - shot["start_frame"])
+        if mode == "trim":
+            e["pad_start"] = int(seg.get("pad_start", 0)); e["pad_end"] = int(seg.get("pad_end", 0))
+            # a trimmed timeline start eats into the take's first frames only if the plan says so (keep_in)
+            e["take_frames"] = n - e["pad_start"] - e["pad_end"]
+        out.append(e); pos += n
+    return out, t0, t1
+
+
+def main(plan_path):
+    plan = json.load(open(plan_path))
+    base = os.path.dirname(os.path.abspath(plan_path))
+    rel = lambda p: p if os.path.isabs(p) else os.path.join(base, p)
+    A = json.load(open(rel(plan["analysis"])))
+    out = plan["output"]; W, H = out["width"], out["height"]; fps = A["fps"]
+    cx, cy, cw, ch = A["content_rect"]
+    segs, t0, t1 = effective_segments(plan, A)
+    total = sum(s["n"] for s in segs)
+    if total != t1 - t0:
+        sys.exit("plan covers %d frames but the (trimmed) reference has %d - every shot needs a segment" % (total, t1 - t0))
+
+    inputs, idx = [], {}
+    def inp(path):
+        path = rel(path) if path != "reference" else A["reference"]
+        if path not in idx: idx[path] = len(inputs); inputs.append(path)
+        return idx[path]
+    ref_in = inp("reference")
+
+    # ---- captions: plates and positions (decided first: reference clips are aligned to them)
+    scale = W / A["width"]
+    caps = {c["id"]: c for c in A["captions"]}
+    cap_dir = os.path.join(os.path.dirname(rel(out["path"])), "caption_png")
+    os.makedirs(cap_dir, exist_ok=True); placed = []
+    for j, c in enumerate(plan.get("captions", [])):
+        ref = caps.get(c.get("id"), {})
+        style = c.get("style") or ref["style"]
+        text = c.get("text") or ref["text"]
+        s = max(0, c.get("start_frame", ref.get("start_frame")) - t0)
+        e = min(t1, c.get("end_frame", ref.get("end_frame"))) - t0
+        if e <= s: continue
+        png, pw, ph = render_caption(text, style, scale, os.path.join(cap_dir, "cap%02d.png" % j), font=font_spec(c.get("font")))
+        if "center" in c:
+            ccx, ccy = c["center"]
+        else:   # keep the caption's place relative to the picture, below Instagram's header
+            bx, by, bw, bh = anchor_box(style)
+            ccx = (bx + bw / 2) / A["width"]
+            ccy = ((by + bh / 2) - cy) / ch if out.get("layout", "fill") == "fill" else (by + bh / 2) / A["height"]
+            ccy = max(ccy, IG_TOP_SAFE + ph / 2 / H)
+        placed.append(dict(text=text, ref=ref, style=style, frames=[s, e], png=png,
+                           box=[round(ccx * W - pw / 2), round(ccy * H - ph / 2), pw, ph]))
+
+    chains, labels = [], []
+    for i, seg in enumerate(segs):
+        n, mode = seg["n"], seg["mode"]
+        src = seg.get("source", "reference")
+        k = inp(src)
+        f = ["fps=%s" % fps]
+        if mode == "reference":
+            a = seg["shot_frames"][0]
+            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + n), "setpts=PTS-STARTPTS"]
+            if A["letterboxed"]: f.append("crop=%d:%d:%d:%d" % (cw, ch, cx, cy))
+        elif mode == "hold":
+            a = int(seg["source_in_frame"])
+            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + 1), "setpts=PTS-STARTPTS",
+                  "tpad=stop=%d:stop_mode=clone" % (n - 1)]
+        elif mode == "retime":
+            a, b = int(seg["source_in_frame"]), int(seg["source_out_frame"])
+            f += ["trim=start_frame=%d:end_frame=%d" % (a, b), "setpts=(PTS-STARTPTS)*%f" % (n / (b - a))]
+            if seg.get("interpolate") == "blend": f.append("minterpolate=fps=%s:mi_mode=blend" % fps)
+            f += ["fps=%s" % fps, "tpad=stop=%d:stop_mode=clone" % 2, "trim=end_frame=%d" % n, "setpts=PTS-STARTPTS"]
+        else:   # trim (+ pads)
+            a = int(seg["source_in_frame"]); m = seg["take_frames"]
+            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + m), "setpts=PTS-STARTPTS"]
+            if seg["pad_start"] or seg["pad_end"]:
+                f.append("tpad=start=%d:stop=%d:start_mode=clone:stop_mode=clone" % (seg["pad_start"], seg["pad_end"]))
+        fit = seg.get("fit", "fill" if mode != "reference" else "fit")
+        if fit == "fill":
+            r = seg.get("reframe", {}); z = float(r.get("zoom", 1.0))
+            f.append("scale=%d:%d:force_original_aspect_ratio=increase:flags=lanczos" % (round(W * z), round(H * z)))
+            f.append("crop=%d:%d:(iw-%d)*%s:(ih-%d)*%s" % (W, H, W, r.get("x", 0.5), H, r.get("y", 0.5)))
+        else:
+            sw, sh = (cw, ch) if src == "reference" else (probe(rel(src))["width"], probe(rel(src))["height"])
+            fs = min(W / sw, H / sh); fw, fh = round(sw * fs / 2) * 2, round(sh * fs / 2) * 2
+            px, py = (W - fw) // 2, (H - fh) // 2
+            # a reference clip carries its caption burned in: slide it so that caption sits exactly
+            # where the same caption is drawn in the rest of the video
+            if src == "reference" and seg.get("align_burned_caption", True):
+                for c in placed:
+                    rc = c["ref"]
+                    if not rc: continue
+                    a0, a1 = seg["pos"], seg["pos"] + n
+                    sf = seg["shot_frames"]
+                    if rc["start_frame"] < sf[1] and rc["end_frame"] > sf[0] and c["frames"][0] < a1 and c["frames"][1] > a0:
+                        bx, by, bw, bh = anchor_box(rc["style"])
+                        X, Y, PW, PH = c["box"]
+                        px = int(round(X + PW / 2 - (bx + bw / 2 - cx) * fs))
+                        py = int(round(Y + PH / 2 - (by + bh / 2 - cy) * fs))
+                        px, py = min(max(px, 0), W - fw), min(max(py, 0), H - fh)
+                        break
+            f.append("scale=%d:%d:flags=lanczos" % (fw, fh))
+            f.append("pad=%d:%d:%d:%d:black" % (W, H, px, py))
+            seg["place"] = [px, py, fw, fh]
+        f += ["setsar=1", "format=yuv420p"]
+        chains.append("[%d:v]%s[s%d]" % (k, ",".join(f), i)); labels.append("[s%d]" % i)
+    chains.append("%sconcat=n=%d:v=1:a=0[base]" % ("".join(labels), len(labels)))
+
+    # ---- caption overlays. Over reference clips a plain-text caption that is already burned in is
+    # not drawn again (it would double up); boxed captions are drawn, their plate covers the original.
+    last, report = "base", []
+    for j, c in enumerate(placed):
+        x, y, pw, ph = c["box"]; s, e = c["frames"]
+        skip = []
+        if c["ref"] and not c["style"].get("plate"):
+            for seg in segs:
+                if seg["mode"] != "reference": continue
+                sf = seg["shot_frames"]
+                if c["ref"]["start_frame"] < sf[1] and c["ref"]["end_frame"] > sf[0]:
+                    skip.append((seg["pos"], seg["pos"] + seg["n"]))
+        on = "between(n,%d,%d)" % (s, e - 1)
+        if skip: on = "%s*not(%s)" % (on, "+".join("between(n,%d,%d)" % (a, b - 1) for a, b in skip))
+        k = len(inputs); inputs.append(c["png"])
+        chains.append("[%s][%d:v]overlay=%d:%d:enable='%s'[c%d]" % (last, k, x, y, on, j))
+        last = "c%d" % j
+        report.append(dict(text=c["text"], frames=[s, e], box=c["box"], png=c["png"], burned_in=skip))
+    chains.append("[%s]format=yuv420p[vout]" % last)
+
+    trimmed = t0 > 0 or t1 < A["frames"]
+    cmd = ["ffmpeg", "-v", "error", "-y"]
+    for p in inputs: cmd += ["-i", p]
+    cmd += ["-filter_complex", ";".join(chains), "-map", "[vout]", "-map", "%d:a:0?" % ref_in, "-r", str(fps),
+            "-c:v", "libx264", "-preset", out.get("preset", "veryfast"), "-crf", str(out.get("crf", 18)),
+            "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
+    if trimmed:   # cut the reference audio exactly like the video
+        cmd += ["-af", "atrim=start=%f:end=%f,asetpts=PTS-STARTPTS" % (t0 / fps, t1 / fps), "-c:a", "aac", "-b:a", "192k"]
+    else:
+        cmd += ["-c:a", "copy"]
+    cmd += ["-movflags", "+faststart", rel(out["path"])]
+    open(os.path.join(os.path.dirname(rel(out["path"])), "render_cmd.txt"), "w").write(" ".join(cmd))
+    subprocess.run(cmd, check=True)
+    json.dump(dict(frames=total, timeline=dict(trim_start=t0, trim_end=A["frames"] - t1), segments=segs,
+                   captions=report, inputs=inputs),
+              open(os.path.splitext(rel(out["path"]))[0] + "_render.json", "w"), indent=2)
+    print("rendered", rel(out["path"]), "frames", total)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

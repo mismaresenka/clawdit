@@ -1,0 +1,164 @@
+"""Prepare a job folder: work out which file is the reference and which are raw takes, then run the
+reference analysis and score every shot against every raw take.
+
+Drop the files into jobs/<name>/ exactly as downloaded, then:
+    python pipeline/prepare.py jobs/<name>
+
+How files are told apart (first rule that settles it wins):
+  1. File name: reference = starts with "ref_" or contains "creator-preview"/"reference";
+     raw takes = everything else (e.g. "d_<id>.mov", "IMG_1234.MOV").
+  2. Content: the reference has an audio track and no camera make/model tag;
+     raw takes carry the phone's make/model tag (iPhone/Android) or have no audio.
+  If neither settles it, nothing is guessed: job.json gets status "needs_input" and exit code 2.
+Raw takes are ordered by their recording time (camera metadata), then by name.
+
+Writes into jobs/<name>/work/: job.json, ref_analysis.json, candidates_<shot>.json, sheets/*.png,
+plan.draft.json (top-scoring candidate per shot - must be checked against the sheets before use).
+"""
+import sys, os, re, json, subprocess
+import numpy as np, cv2
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from analyze_ref import analyze, ANALYSIS_VERSION
+import align
+
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
+REF_NAME = [r"^ref[_\-]", r"creator-preview", r"reference"]
+SKIP_NAME = [r"^recreated", r"_review\.mp4$"]
+
+
+def info(path):
+    j = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", path],
+                                  capture_output=True, text=True, check=True).stdout)
+    tags = {k.lower(): v for k, v in j["format"].get("tags", {}).items()}
+    v = next((s for s in j["streams"] if s["codec_type"] == "video"), None)
+    rot = 0
+    for sd in (v or {}).get("side_data_list", []) or []:
+        rot = int(sd.get("rotation", rot))
+    w, h = (v["width"], v["height"]) if v else (0, 0)
+    if abs(rot) % 180 == 90: w, h = h, w
+    make = tags.get("com.apple.quicktime.make") or tags.get("make") or tags.get("com.android.manufacturer")
+    model = tags.get("com.apple.quicktime.model") or tags.get("model") or tags.get("com.android.model")
+    created = tags.get("com.apple.quicktime.creationdate") or tags.get("creation_time")
+    return dict(path=os.path.abspath(path), name=os.path.basename(path), width=w, height=h,
+                duration=round(float(j["format"].get("duration", 0)), 3),
+                has_audio=any(s["codec_type"] == "audio" for s in j["streams"]),
+                camera=" ".join(x for x in (make, model) if x) or None, created=created)
+
+
+def classify(files):
+    by_name = [f for f in files if any(re.search(p, f["name"], re.I) for p in REF_NAME)]
+    if len(by_name) == 1:
+        return by_name[0], "file name"
+    by_content = [f for f in (by_name or files) if f["has_audio"] and not f["camera"]]
+    if len(by_content) == 1:
+        return by_content[0], "content (has audio, no camera tag)"
+    return None, "ambiguous: %d name matches, %d content matches" % (len(by_name), len(by_content))
+
+
+def shot_sheet(A, out_png):
+    cap = cv2.VideoCapture(A["reference"]); rows = []
+    cx, cy, cw, ch = A["content_rect"]
+    for s in A["shots"]:
+        idx = np.linspace(s["start_frame"], s["end_frame"] - 1, 4).astype(int); tiles = []
+        for i in idx:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(i)); ok, f = cap.read()
+            f = f[cy:cy + ch, cx:cx + cw] if ok else np.zeros((ch, cw, 3), np.uint8)
+            tiles.append(cv2.resize(f, (240, int(240 * ch / cw))))
+        row = np.hstack(tiles)
+        label = np.zeros((26, row.shape[1], 3), np.uint8)
+        cv2.putText(label, "%s  %.2f-%.2fs  (%d frames)" % (s["id"], s["start_s"], s["end_s"], s["frames"]),
+                    (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
+        rows += [label, row]
+    cv2.imwrite(out_png, np.vstack(rows))
+
+
+def main(job):
+    job = os.path.abspath(job); work = os.path.join(job, "work")
+    os.makedirs(os.path.join(work, "sheets"), exist_ok=True)
+    files = [info(os.path.join(job, n)) for n in sorted(os.listdir(job))
+             if os.path.splitext(n)[1].lower() in VIDEO_EXT and not any(re.search(p, n, re.I) for p in SKIP_NAME)]
+    ref, how = classify(files)
+    J = dict(job=job, files=files)
+    if ref is None:
+        J.update(status="needs_input", reason=how)
+        json.dump(J, open(os.path.join(work, "job.json"), "w"), indent=2)
+        print("Could not tell which file is the reference (%s). Rename it to start with ref_." % how)
+        for f in files: print("  %-60s audio=%s camera=%s %dx%d %.1fs" % (f["name"], f["has_audio"], f["camera"], f["width"], f["height"], f["duration"]))
+        sys.exit(2)
+    raws = [f for f in files if f is not ref]
+    raws.sort(key=lambda f: (f["created"] or "~", f["name"]))
+    warnings = ["%s has no camera tag - check it is a raw take" % f["name"] for f in raws if not f["camera"]]
+    if not raws: warnings.append("no raw takes found")
+    J.update(status="ok", reference=ref, reference_detected_by=how, raws=raws, warnings=warnings)
+
+    # reference analysis (reused if the reference file has not changed)
+    stamp = "v%d|%d|%d" % (ANALYSIS_VERSION, os.path.getsize(ref["path"]), int(os.path.getmtime(ref["path"])))
+    prev = os.path.join(work, "job.json")
+    old = json.load(open(prev)) if os.path.exists(prev) else {}
+    if old.get("reference_stamp") == stamp and os.path.exists(os.path.join(work, "ref_analysis.json")):
+        A = json.load(open(os.path.join(work, "ref_analysis.json")))
+    else:
+        A = analyze(ref["path"], work)
+    J["reference_stamp"] = stamp
+    shot_sheet(A, os.path.join(work, "sheets", "ref_shots.png"))
+
+    # fill options for each shot (trim / hold / retime / pad / timeline trim), with reasons
+    cands = {s["id"]: align.run(work, s["id"], [r["path"] for r in raws]) if raws else dict(candidates=[], notes=[], strategy="no raw takes")
+             for s in A["shots"]}
+
+    # draft plan: always renderable. Best option per shot; a shot no take can fill well is most likely
+    # an insert, so it reuses the reference. Every automatic choice is written into "notes".
+    plan = dict(analysis="ref_analysis.json",
+                output=dict(path="recreated.mp4", width=1080, height=1920, crf=18, preset="veryfast"),
+                segments=[], captions=[dict(id=c["id"]) for c in A["captions"]], notes=[])
+    used = {}                                  # raw take -> frame ranges already given to earlier shots
+    span = lambda c_: (c_["source_in_frame"], c_.get("source_out_frame", c_["source_in_frame"] + (1 if c_["mode"] == "hold" else
+                       s["frames"] - c_.get("pad_end", 0) - c_.get("pad_start", 0) - c_.get("timeline_trim_start", 0))))
+    for s in A["shots"]:
+        c = cands[s["id"]]["candidates"]
+        free = [c_ for c_ in c if not any(a < span(c_)[1] and span(c_)[0] < b for a, b in used.get(c_["raw"], []))]
+        top = free[0] if free else None
+        reused = any(c_.get("quality") != "weak" for c_ in c) and not free
+        if not free and c: top = c[0]
+        if top and top.get("quality") != "weak" and not reused:
+            used.setdefault(top["raw"], []).append(span(top))
+            seg = dict(shot=s["id"], source=os.path.relpath(top["raw"], work), mode=top["mode"], source_in_frame=top["source_in_frame"])
+            for k in ("source_out_frame", "pad_end", "pad_start"):
+                if k in top: seg[k] = top[k]
+            if top.get("timeline_trim_start"): plan["timeline"] = dict(trim_start=top["timeline_trim_start"])
+            plan["notes"].append("%s (%s): AUTO %s - %s" % (s["id"], s.get("kind", "video"), top["mode"], top.get("reason", "")))
+        else:
+            seg = dict(shot=s["id"], source="reference")
+            why = ("its take frames are already used by an earlier shot, so it is probably an insert" if reused else
+                   "no raw take" if not top else "the take can only fill it weakly (%s), so it is probably an insert" % top.get("reason", ""))
+            plan["notes"].append("%s (%s): AUTO reference - %s" % (s["id"], s.get("kind", "video"), why))
+        plan["segments"].append(seg)
+    json.dump(plan, open(os.path.join(work, "plan.draft.json"), "w"), indent=2)
+    json.dump(J, open(os.path.join(work, "job.json"), "w"), indent=2)
+
+    # summary
+    print("reference: %s  (detected by %s)" % (ref["name"], how))
+    for r in raws: print("raw take:  %s  %.2fs  %s  recorded %s" % (r["name"], r["duration"], r["camera"], r["created"]))
+    for w in warnings: print("warning:", w)
+    print("\nreference: %dx%d, %.3fs, %d frames, letterboxed=%s" % (A["width"], A["height"], A["duration"], A["frames"], A["letterboxed"]))
+    for s in A["shots"]:
+        print("%s  frames %d-%d (%.2f-%.2fs)  %s" % (s["id"], s["start_frame"], s["end_frame"], s["start_s"], s["end_s"],
+              "STILL PHOTO" if s.get("kind") == "still" else "video"))
+        print("    strategy: %s" % cands[s["id"]].get("strategy"))
+        for c in cands[s["id"]]["candidates"]:
+            print("    cand %d: %-6s %s frame %d%s  [%s] %s%s" % (c["rank"], c["mode"], os.path.basename(c["raw"]), c["source_in_frame"],
+                  "-%d" % c["source_out_frame"] if "source_out_frame" in c else "", c.get("quality"), c.get("reason", ""),
+                  "  CAMERA HANDLED at %s" % c["camera_handled"] if c.get("camera_handled") else ""))
+            if c.get("sheet"): print("            sheet: %s" % os.path.relpath(c["sheet"], job))
+        for n in cands[s["id"]]["notes"]: print("    note:", n)
+    for c in A["captions"]:
+        st = c["style"]
+        print("%s  %r  frames %d-%d  OCR conf %.0f  %s%s  font: %s" % (c["id"], c["text"], c["start_frame"], c["end_frame"], c["ocr_conf"],
+              "boxed" if st.get("plate") else "plain text", ", outline" if st.get("outline") else "", st.get("font", {}).get("name", "default")))
+        print("      crop: %s   other readings: %s" % (os.path.relpath(c["crop"], job), c.get("ocr_readings")))
+    print("\ndraft plan (renderable as is): work/plan.draft.json")
+    for n in plan["notes"]: print("  " + n)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
