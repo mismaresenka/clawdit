@@ -153,6 +153,19 @@ def case_band():
           and max(st.get("text_color", [255])) < 80, str([(x["text"], x["style"].get("plate"), x["style"].get("plate_color"), x["style"].get("text_color")) for x in c]))
 
 
+def case_setup():
+    sys.path.insert(0, PIPE); import numpy as np, frames as fr
+    N = 180; fh = np.full(N, 0.10); fy = np.full(N, 0.3)
+    fh[:12] = np.nan; fh[12:18] = 0.2; fy[12:18] = 0.0            # at the phone after pressing record, face cut by the top edge
+    fh[140:170] = np.linspace(0.10, 0.2, 30); fh[170:] = np.nan   # walks up to the phone to stop it
+    lo, hi, why = fr.usable_range(fh, fy, 30)
+    check("setup: head and tail setup frames are cut", 18 <= lo <= 40 and 120 <= hi <= 140, "%d-%d %s" % (lo, hi, why))
+    lo, hi, why = fr.usable_range(np.full(N, 0.1), np.full(N, 0.3), 30)
+    check("setup: a take with no setup keeps every frame", (lo, hi) == (0, N), "%d-%d" % (lo, hi))
+    lo, hi, why = fr.usable_range(np.full(N, np.nan), np.full(N, np.nan), 30)
+    check("setup: no faces -> no restriction", (lo, hi) == (0, N), "%d-%d" % (lo, hi))
+
+
 def case_inbox():
     d = os.path.join(WORK, "case_inbox"); shutil.rmtree(d, ignore_errors=True)
     inbox, jobs = os.path.join(d, "inbox"), os.path.join(d, "jobs"); os.makedirs(inbox); os.makedirs(jobs)
@@ -172,7 +185,7 @@ def main():
     if not os.path.exists(os.path.join(FIX, "extra", "ref_band.mp4")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("inbox", case_inbox)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("setup", case_setup), ("inbox", case_inbox)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

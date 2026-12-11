@@ -127,3 +127,48 @@ def stills_sheet(ref_path, ref_frame_index, content, raw_path, picks, out_png, t
     sep = lambda: np.full((th, 4, 3), 60, np.uint8)
     grid = [np.hstack([x for t_ in tiles[r * cols:(r + 1) * cols] for x in (t_, sep())]) for r in range(rows)]
     cv2.imwrite(out_png, np.vstack(grid))
+
+
+def face_track(path, width=360):
+    """Largest face per frame as (height, top) fractions of the frame height; NaN where none is found."""
+    from motion import probe
+    p = probe(path); w = width; h = int(round(p["height"] * width / p["width"] / 2) * 2)
+    det = _face_detector(w, h)
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", path, "-vf", "scale=%d:%d" % (w, h), "-fps_mode", "passthrough",
+                             "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE)
+    fh, fy = [], []
+    while True:
+        b = proc.stdout.read(w * h * 3)
+        if len(b) < w * h * 3: break
+        faces = det.detect(np.frombuffer(b, np.uint8).reshape(h, w, 3))[1] if det is not None else None
+        if faces is not None and len(faces):
+            f = max(faces, key=lambda x: x[2] * x[3]); fh.append(f[3] / h); fy.append(f[1] / h)
+        else:
+            fh.append(np.nan); fy.append(np.nan)
+    proc.wait()
+    return np.array(fh), np.array(fy)
+
+
+def usable_range(fh, fy, fps, level=1.04, margin_s=0.15):
+    """[start, end) of a take without its behind-the-scenes edges, from the face track.
+    Head: until the face has stayed fully inside the frame for 0.5 s (she has left the phone after
+    pressing record). Tail: from the last frame where the face is still at its performing size, before
+    it grows or leaves the frame for good (walking up to the phone to stop it), minus a small margin.
+    Returns (0, N, None) when too few faces are found to tell."""
+    N = len(fh); ok = ~np.isnan(fh)
+    inside = ok & (np.nan_to_num(fy) > 0.01) & (np.nan_to_num(fy + fh) < 0.99)
+    if inside.sum() < 0.3 * N: return 0, N, None
+    k = max(1, int(fps // 2))
+    head = next((i for i in range(N - k + 1) if inside[i:i + k].all()), 0)
+    head = head + k if head > 0 else 0
+    idx = np.arange(N); s = max(1, int(fps * 0.3)) | 1
+    hs = np.convolve(np.pad(np.interp(idx, idx[inside], fh[inside]), s // 2, mode="edge"), np.ones(s) / s, "valid")
+    base = np.median(fh[inside])
+    t = N
+    while t > head and (not inside[t - 1] or hs[t - 1] > 1.15 * base): t -= 1   # clearly closer, or out of frame
+    if t == N: return head, N, "face settles at frame %d" % head if head else None
+    seg = inside[head:t]
+    perf = np.median(fh[head:t][seg]) if seg.any() else base
+    while t > head and hs[t - 1] > perf * level: t -= 1     # back to where the approach starts
+    end = max(head, t - int(round(margin_s * fps)))
+    return head, end, "face settles at frame %d; walks up to the camera from frame %d" % (head, t)

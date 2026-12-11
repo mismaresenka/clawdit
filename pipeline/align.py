@@ -1,8 +1,8 @@
 """Propose in-points in the raw take(s) for one reference shot.
 
 Scores every window of the shot's length in every raw clip by how well the raw motion follows the
-reference's (fine + coarse correlation), skips windows that include camera handling (picking up /
-stopping the phone), and returns the top distinct candidates with side-by-side contact sheets so a
+reference's (fine + coarse correlation), never uses the take's setup frames (walking away from the
+phone after pressing record, walking up to stop it: frames.usable_range), avoids camera handling, and returns the top distinct candidates with side-by-side contact sheets so a
 person or a vision model makes the final pick. Raw motion curves are cached in WORK_DIR/motion/.
 
 usage: python3 -I align.py WORK_DIR SHOT_ID RAW [RAW ...] [--top 2]
@@ -30,6 +30,20 @@ def raw_motion(work, path):
         z = np.load(cache); return z["subject"], z["camera"]
     os.makedirs(os.path.dirname(cache), exist_ok=True)
     subj, cam = motion_curves(path); np.savez(cache, subject=subj, camera=cam); return subj, cam
+
+
+def take_range(work, path, fps):
+    """(start, end, why) of the take without behind-the-scenes frames (frames.usable_range), cached per file."""
+    import frames as fr
+    st = os.stat(path)
+    key = hashlib.md5(("faces1|%s|%d|%d" % (os.path.abspath(path), st.st_size, int(st.st_mtime))).encode()).hexdigest()[:12]
+    cache = os.path.join(work, "motion", "%s_faces_%s.npz" % (os.path.splitext(os.path.basename(path))[0][:40], key))
+    if os.path.exists(cache):
+        z = np.load(cache); fh, fy = z["h"], z["y"]
+    else:
+        fh, fy = fr.face_track(path)
+        os.makedirs(os.path.dirname(cache), exist_ok=True); np.savez(cache, h=fh, y=fy)
+    return fr.usable_range(fh, fy, fps)
 
 
 def score_windows(ref, raw, cam, fps):
@@ -134,11 +148,13 @@ def run(work, shot_id, raws, top=2):
     ref = np.load(os.path.join(work, "ref_motion.npy"))[shot["start_frame"]:shot["end_frame"]]
     os.makedirs(os.path.join(work, "sheets"), exist_ok=True)
     cands, notes, strategy = [], [], None
-    motion = {}
+    motion, usable = {}, {}
     for raw in raws:
         if abs(probe(raw)["fps"] - fps) > 0.5:
             notes.append("%s: fps %.2f differs from reference %.2f" % (os.path.basename(raw), probe(raw)["fps"], fps))
         motion[raw] = raw_motion(work, raw)
+        lo, hi, why = take_range(work, raw, fps); usable[raw] = (lo, hi)
+        if why: notes.append("%s: usable frames %d-%d only (%s): never use the setup frames outside it" % (os.path.basename(raw), lo, hi, why))
 
     if shot.get("kind") == "still":
         # a photo in the reference: hold the best single frame of the take
@@ -148,7 +164,9 @@ def run(work, shot_id, raws, top=2):
         for raw in raws:
             subj, cam = motion[raw]
             handled = smooth(cam, int(fps // 2)) >= CAM_HANDLING
-            for r in fr.score_frames(raw, subj, handled): rows.append(dict(r, raw=os.path.abspath(raw)))
+            lo, hi = usable[raw]
+            for r in fr.score_frames(raw, subj, handled):
+                if lo <= r["frame"] < hi: rows.append(dict(r, raw=os.path.abspath(raw)))
         picks = []
         for raw in raws:
             picks += fr.best_frames([r for r in rows if r["raw"] == os.path.abspath(raw)], top=8)
@@ -173,11 +191,15 @@ def run(work, shot_id, raws, top=2):
             scores, handled = score_windows(ref, subj, cam, fps)
             if not len(scores):
                 notes.append("%s: %.2fs, shorter than %s (%.2fs)" % (os.path.basename(raw), len(subj) / fps, shot_id, n / fps)); continue
-            clean = np.array([not handled[o:o + n].any() for o in range(len(scores))])
+            lo, hi = usable[raw]
+            inside = np.array([lo <= o and o + n <= hi for o in range(len(scores))])
+            if not inside.any():
+                notes.append("%s: only %d usable frames, shorter than %s (%d)" % (os.path.basename(raw), hi - lo, shot_id, n)); continue
+            clean = inside & np.array([not handled[o:o + n].any() for o in range(len(scores))])
             gap = max(int(fps // 2), min(n // 4, len(scores) // 2))
             chosen = pick(scores, clean, top, gap)
             if not chosen:
-                least = np.array([handled[o:o + n].mean() for o in range(len(scores))])
+                least = np.array([handled[o:o + n].mean() if inside[o] else np.inf for o in range(len(scores))])
                 chosen = pick(scores - 2 * least, least <= least.min() + 0.05, top, gap)
                 notes.append("%s: no window without camera handling; candidates are flagged" % os.path.basename(raw))
             for o in chosen:
@@ -188,10 +210,13 @@ def run(work, shot_id, raws, top=2):
         strategy = "trim: pick the stretch of the take that follows the reference"
         if not cands and raws:
             # every take is too short: fill the shot anyway, with the least noticeable trick
-            longest = max(raws, key=lambda r: len(motion[r][0]))
-            subj, cam = motion[longest]
+            longest = max(raws, key=lambda r: usable[r][1] - usable[r][0])
+            subj, cam = motion[longest]; lo, hi = usable[longest]
             handled = smooth(cam, int(fps // 2)) >= CAM_HANDLING
+            handled[:lo] = True; handled[hi:] = True     # setup frames are never used
             a, b = longest_clean_run(handled)
+            if b - a < (hi - lo) // 2:                   # camera "handling" flagged nearly everywhere: trust the face range
+                a, b = lo, hi; notes.append("%s: camera movement flagged across the usable frames; using all of %d-%d" % (os.path.basename(longest), lo, hi))
             opts = short_take_options(shot, os.path.abspath(longest), a, b - a, fps)
             for o in opts: o["score"] = None
             cands = opts

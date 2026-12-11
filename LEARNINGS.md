@@ -81,3 +81,13 @@ Format: **situation**: what was done. *(pipeline change, if any)*
   replaced in the plan with one caption under the id of the piece that spans the whole reel, with an
   explicit `style` (white, outline, `lines` with measured `glyph_bbox`es). Known gap, not fixed: the
   outline's black mask can win the text colour vote. *(plan-level, job 2026-12-11_1516_194f77)*
+
+## Setup frames at the ends of a take (2026-12-11, job 2026-12-11_1516_194f77)
+Takes start with her walking away from the phone after pressing record and end with her walking up to
+stop it. The camera-handling detector misses this when the phone is on a stand. The user's rule is
+non-negotiable: never show these frames unless the reference itself does. `frames.usable_range` uses the
+face track. Head: until the face has stayed fully inside the frame for 0.5 s. Tail: from where the face
+grows past its performing size or leaves the frame, minus 0.15 s. align only offers windows inside that
+range, and when the range is too short it falls back to the short-take options (retime or timeline trim).
+verify fails any raw segment that uses frames outside it, so a hand-edited plan can't sneak them back.
+If no faces are found there is no restriction, so check those takes by eye.

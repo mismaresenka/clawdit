@@ -2,7 +2,8 @@
 
 Checks: frame count/fps/resolution; audio bit-identical to the reference (or, when the plan trims the
 timeline, the same sound as the matching stretch of the reference); each segment shows exactly the
-planned source frames for its mode - trim, hold, retime (offset search +-3 frames); no unplanned cuts;
+planned source frames for its mode - trim, hold, retime (offset search +-3 frames); no take frame
+from the setup at either end (frames.usable_range); no unplanned cuts;
 captions on screen exactly in their frame ranges. Also writes a side-by-side review video.
 
 usage: python3 -I verify.py PLAN.json
@@ -12,6 +13,7 @@ import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from motion import probe, frames
 from render import output_path
+from align import take_range
 
 
 def md5_audio(path):
@@ -134,6 +136,9 @@ def main(plan_path):
         check("segment %s (%s)" % (seg["shot"], mode), best == 0 and errs[0][0] < 8,
               "best offset %+d (mean abs err %s at 0, %s at -1, %s at +1)%s" % (best, fmt(0), fmt(-1), fmt(1),
               "" if errs.get(0, (99,))[0] < 8 else " - output does not match the source frames"))
+        used = list(maps.values())[0](0); lo, hi, why = take_range(base, sp, A["fps"])
+        check("segment %s no setup frames" % seg["shot"], lo <= used.min() and used.max() < hi,
+              "uses take frames %d-%d, usable %d-%d%s" % (used.min(), used.max(), lo, hi - 1, " (%s)" % why if why else ""))
 
     # unplanned cuts
     hist = []
