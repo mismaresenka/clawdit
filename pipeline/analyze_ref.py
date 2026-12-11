@@ -11,7 +11,7 @@ from motion import probe, motion_curve
 from textfind import find_text
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 5      # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 6      # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 GAP_FRAMES = 30           # a caption may go unread for up to 1 s and still be one caption
@@ -91,7 +91,9 @@ def plate_probe(img, bbox):
     while y0 > 0 and close(img[y0 - 1, x0:x1]).mean() > 0.6: y0 -= 1
     while y1 < H_ and close(img[y1, x0:x1]).mean() > 0.6: y1 += 1
     if (x1 - x0) > 0.98 * W_ and (y1 - y0) > 0.5 * H_: return None      # that's the background, not a plate
-    if (x1 - x0) > 0.98 * W_ and (y0 == 0 or y1 == H_): return None     # a full-width bar on the frame edge: letterbox/layout
+    if (x1 - x0) > 0.98 * W_ and (y0 == 0 or y1 == H_):
+        far = img[-4:] if y0 == 0 else img[:4]                          # the opposite frame edge
+        if close(far).mean() > 0.9: return None    # same-coloured bars top and bottom: letterbox, not a plate (a header band is kept)
     return [int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
 
 
@@ -109,14 +111,9 @@ def line_from_event(path, e, frame, nframes, bounds, W):
     st = dict(text_bbox=[int(v) for v in best["bbox"]])
     probe_frames = [hits[j] for j in np.linspace(0, len(hits) - 1, min(4, len(hits))).astype(int)]
     probes = [plate_probe(frame(h_["frame"]), h_["bbox"]) for h_ in probe_frames]
-    # a caption plate is part of the design and stays for the whole line; a "plate" seen only in some
-    # frames is the footage behind the text (a letterbox bar, plain paper), not a plate
-    found = sum(p_ is not None for p_ in probes)
-    if found == len(probes):
+    if sum(p_ is not None for p_ in probes) >= max(1, (len(probes) + 1) // 2):
         pb = next(p_ for p_ in probes if p_ is not None)
         best = dict(best, plate=pb); plate_hits = [best] * len(hits)
-    elif found:
-        plate_hits = []
 
     rows = cols = np.zeros(0, int)
     if len(plate_hits) >= max(1, len(hits) // 3):

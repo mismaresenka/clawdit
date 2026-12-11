@@ -8,6 +8,7 @@
               (render tests also force retime and pad on this case)
   case_letterbox  shot 1 full-frame video, shot 2 a letterboxed insert (black bars) with printed
               text on paper; one outlined caption runs across both         -> plain caption, not boxed
+  extra/ref_band  a white header band with black text over the whole clip     -> kept as a plate
 
 usage: python3 -I make_fixtures.py OUT_DIR
 """
@@ -98,6 +99,14 @@ def main(out):
        "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[c];[c][2:v]overlay=0:0[v]", "-map", "[v]", "-map", "3:a",
        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", os.path.join(d, "ref_letterbox.full.creator-preview.mp4"))
     ff("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(d, "d_lbtake.mov"))
+    # ---- extra/ref_band: meme header band (full width, top edge, white) - a plate, not a letterbox
+    d = os.path.join(out, "extra"); os.makedirs(d, exist_ok=True)
+    band = Image.new("RGBA", (720, 1280), (0, 0, 0, 0)); db = ImageDraw.Draw(band)
+    db.rectangle([0, 0, 719, 299], fill=(255, 255, 255, 255))
+    db.text((360, 170), "when the band stays on top", font=load_font(font("Inter Bold"), 46), fill=(0, 0, 0, 255), anchor="ms")
+    band.save(os.path.join(tmp, "band.png"))
+    ff("-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=3", "-i", os.path.join(tmp, "band.png"),
+       "-filter_complex", "[0:v][1:v]overlay=0:0,format=yuv420p", "-c:v", "libx264", os.path.join(d, "ref_band.mp4"))
     print("fixtures in", out)
 
 

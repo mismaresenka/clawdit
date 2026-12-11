@@ -66,12 +66,13 @@ Format: **situation**: what was done. *(pipeline change, if any)*
   plain paper around footage text passed as a "plate", then no plate colour was found. That case
   is now treated as plain text. *(analyze_ref.line_from_event)*
 - **Caption over full-frame video, then over the black bar of a letterboxed insert, was marked
-  "boxed"**: the draft would have drawn a black box over her own shot. A plate seen in only some of
-  a line's frames, or a full-width bar touching the frame edge, is now background, not a plate.
-  *(analyze_ref.line_from_event, plate_probe; test case_letterbox)*
+  "boxed"**: the draft would have drawn a black box over her own shot. A full-width bar on a frame
+  edge with a same-coloured bar on the opposite edge is a letterbox, not a plate. A full-width
+  header band (white band with black text, one edge only) is still a plate. *(analyze_ref.plate_probe;
+  tests case_letterbox, band)*
 - **Caption with an emoji (🗣️) would have drawn an empty box**: emoji are now drawn from the system
   emoji font (Segoe UI Emoji on Windows; `CAPTION_EMOJI_FONT` overrides) and dropped when there is
-  none. Segoe's designs and colours differ from Apple's (its 🗣 is grey, not blue), and Segoe draws
+  none (symbols like ° © ™ stay in the caption font). Segoe's designs and colours differ from Apple's (its 🗣 is grey, not blue), and Segoe draws
   larger than the reference's emoji. ZWJ sequences draw as separate emoji. *(caption._runs/emoji_font)*
 - **Verify flagged a cut inside an insert copied from the reference (dark, fast footage near the
   threshold)**: a jump between two output frames that both match their reference frames is the

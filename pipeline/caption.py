@@ -55,7 +55,7 @@ EMOJI_FONTS = [os.environ.get("CAPTION_EMOJI_FONT", ""), "C:/Windows/Fonts/segui
 
 
 def _is_emoji(ch):
-    return unicodedata.category(ch) == "So" or ch in "\u200d\u20e3" or "\U0001F3FB" <= ch <= "\U0001F3FF"
+    return (unicodedata.category(ch) == "So" and ord(ch) >= 0x2190) or ch in "\u200d\u20e3" or "\U0001F3FB" <= ch <= "\U0001F3FF"   # not ° © ® ™
 
 
 def _runs(text):

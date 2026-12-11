@@ -143,6 +143,16 @@ def case_letterbox():
         check("letterbox: caption with emoji rendered (no emoji font: emoji dropped)", os.path.exists(png), png)
 
 
+def case_band():
+    sys.path.insert(0, PIPE); import analyze_ref
+    out = os.path.join(WORK, "band"); shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
+    A = analyze_ref.analyze(os.path.join(FIX, "extra", "ref_band.mp4"), out)
+    c = [x for x in A["captions"] if "band" in norm(x["text"])]
+    st = c[0]["style"] if c else {}
+    check("band: white header band kept as the caption's plate", st.get("plate") and min(st.get("plate_color", [0])) > 200
+          and max(st.get("text_color", [255])) < 80, str([(x["text"], x["style"].get("plate"), x["style"].get("plate_color"), x["style"].get("text_color")) for x in c]))
+
+
 def case_inbox():
     d = os.path.join(WORK, "case_inbox"); shutil.rmtree(d, ignore_errors=True)
     inbox, jobs = os.path.join(d, "inbox"), os.path.join(d, "jobs"); os.makedirs(inbox); os.makedirs(jobs)
@@ -159,10 +169,10 @@ def case_inbox():
 
 def main():
     want = sys.argv[1:]
-    if not os.path.exists(os.path.join(FIX, "case_letterbox")):
+    if not os.path.exists(os.path.join(FIX, "extra", "ref_band.mp4")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("inbox", case_inbox)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("inbox", case_inbox)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))
