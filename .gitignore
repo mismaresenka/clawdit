@@ -7,3 +7,4 @@ pipeline/tests/fixtures/
 pipeline/tests/_work/
 __pycache__/
 *.pyc
+.venv/
