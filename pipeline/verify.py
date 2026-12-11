@@ -120,7 +120,10 @@ def main(plan_path):
         elif mode == "retime":
             span = int(seg["source_out_frame"]) - a
             maps = {"floor": lambda off: a + off + np.floor(k * span / n).astype(int),
-                    "nearest": lambda off: a + off + np.minimum(span - 1, np.round(k * span / n).astype(int))}
+                    "nearest": lambda off: a + off + np.minimum(span - 1, np.round(k * span / n).astype(int)),
+                    # what render.py's setpts + fps chain does: frame j lands on output slot floor(j * factor) at 1/fps
+                    # timebase, and each output frame shows the last source frame whose slot has started
+                    "ffmpeg": lambda off: a + off + np.searchsorted(np.floor(np.arange(span) * float("%f" % (n / span))), k, side="right") - 1}
         else:
             ps, m = seg.get("pad_start", 0), seg.get("take_frames", n)
             maps = {"trim": lambda off: a + off + np.clip(k - ps, 0, m - 1)}

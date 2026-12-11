@@ -91,3 +91,7 @@ grows past its performing size or leaves the frame, minus 0.15 s. align only off
 range, and when the range is too short it falls back to the short-take options (retime or timeline trim).
 verify fails any raw segment that uses frames outside it, so a hand-edited plan can't sneak them back.
 If no faces are found there is no restriction, so check those takes by eye.
+Retimed (slowed) segments: render's setpts+fps chain puts source frame j on output slot floor(j*factor)
+and each output frame shows the last source frame whose slot has started. verify's "floor"/"nearest"
+maps were off by one at factors like x1.26, so verify now also tries that exact "ffmpeg" map.
+Job 2 is now: take frames 33-128 slowed to 79%, 16/16.
