@@ -142,6 +142,12 @@ def case_letterbox():
         check("letterbox: emoji font loads at any caption size", all(emoji_font(n) for n in (37, 137, 333)))
     else:
         check("letterbox: caption with emoji rendered (no emoji font: emoji dropped)", os.path.exists(png), png)
+    from caption import render as render_caption
+    for t in (cap["text"], "what do\nyou want\nfor Christmas???"):   # line count differs from the reference's
+        out = os.path.join(d, "work", "restack.png"); render_caption(t, style, 1.0, out)
+        a = np.array(Image.open(out))[..., 3] > 0
+        edges = a[:2].sum() + a[-2:].sum() + a[:, :2].sum() + a[:, -2:].sum()
+        check("letterbox: restacked caption fits its block (%d lines)" % (t.count("\n") + 1), edges == 0, "%d edge pixels" % edges)
 
 
 def case_band():

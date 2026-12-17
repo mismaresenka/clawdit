@@ -78,6 +78,12 @@ Format: **situation**: what was done. *(pipeline change, if any)*
   bitmap font that loads only at 20–160 px, and caption sizes almost never hit one. The emoji font
   now loads at its largest size and each emoji is scaled to the caption's size (same for Noto, 109 px).
   *(caption.emoji_font/_draw_line; test case_letterbox "emoji font loads at any caption size")*
+- **Caption text with a different number of lines than the reference ran off the image** (verify
+  still passed): restacked lines got the median size, so the longest line overflowed, and a line
+  break added to a one-line caption made both halves full width, so they overlapped. Restacked
+  lines now use the smallest size at which every line fits both the block's width and its share of
+  the block's height. Matching line counts keep the median. *(caption.render; test case_letterbox
+  "restacked caption fits its block")*
 - **Verify flagged a cut inside an insert copied from the reference (dark, fast footage near the
   threshold)**: a jump between two output frames that both match their reference frames is the
   reference's own change and no longer counts as unplanned. *(verify unplanned cuts)*

@@ -159,14 +159,15 @@ def match_font(text, glyph_mask):
     return match_font_lines([(text, glyph_mask)])
 
 
-def _size_for_width(font, text, target_w):
+def _size_for_width(font, text, target_w, target_h=None):
+    """Largest size whose line is at most target_w wide (and its text at most target_h tall)."""
     lo, hi = 4, 800
     while lo < hi:
         mid = (lo + hi + 1) // 2
         f = load_font(font, mid)
-        if any(_is_emoji(c) for c in text): w = _line_width(text, f, emoji_font(mid))
-        else: l, t, r, b = f.getbbox(text, anchor="ls"); w = r - l
-        if w <= target_w: lo = mid
+        l, t, r, b = f.getbbox("".join(r_ for e, r_ in _runs(text) if not e) or "x", anchor="ls")
+        w = _line_width(text, f, emoji_font(mid)) if any(_is_emoji(c) for c in text) else r - l
+        if w <= target_w and (target_h is None or b - t <= target_h): lo = mid
         else: hi = mid - 1
     return lo
 
@@ -181,13 +182,16 @@ def render(text, ref_style, scale, out_png, font=None, supersample=4):
     texts = text.split("\n")
     ref_lines = ref_style.get("lines") or [dict(text=text, glyph_bbox=ref_style.get("glyph_bbox") or ref_style["text_bbox"],
                                                 **({k: ref_style[k] for k in ("plate_bbox",) if k in ref_style}))]
-    if len(ref_lines) != len(texts):   # text edited into a different number of lines: stack evenly in the block
+    restacked = len(ref_lines) != len(texts)
+    if restacked:   # text edited into a different number of lines: stack evenly in the block
         ux, uy, uw, uh = ref_style.get("glyph_bbox") or ref_style["text_bbox"]
         lh = uh / len(texts)
         ref_lines = [dict(text=t, glyph_bbox=[ux, uy + i * lh, uw, lh * 0.8]) for i, t in enumerate(texts)]
-    # one size for the block: the median of the sizes that make each line as wide as in the reference
-    sizes = [_size_for_width(font, t, rl["glyph_bbox"][2] * s) for t, rl in zip(texts, ref_lines) if t.strip()]
-    f = load_font(font, int(np.median(sizes)) if sizes else 40)
+    # one size for the block: the median of the sizes that make each line as wide as in the reference.
+    # Restacked lines have no reference widths, only a share of the block: every line must fit in it.
+    sizes = [_size_for_width(font, t, rl["glyph_bbox"][2] * s, rl["glyph_bbox"][3] * s if restacked else None)
+             for t, rl in zip(texts, ref_lines) if t.strip()]
+    f = load_font(font, int(min(sizes) if restacked else np.median(sizes)) if sizes else 40)
     outline = ref_style.get("outline"); shadow = ref_style.get("shadow")
     sw = int(round(outline["width"] * s)) if outline else 0
     plate = ref_style.get("plate"); mode = ref_style.get("plate_mode", "per_line" if plate else None)
