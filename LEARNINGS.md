@@ -113,3 +113,9 @@ shot. The picture itself jumped: mean pixel difference 36.9, against about 9 on 
 A cut now also counts when the colours change by more than 0.15 and the pixel difference is above 20
 and at least 3 times its neighbours'. *(analyze_ref CUT_SOFT_HIST/CUT_SOFT_DIFF, ANALYSIS_VERSION 7;
 test samepal)*
+Rest of the job: the take was one continuous selfie (bright room, then she turns smiling and carries the
+phone into the bedroom), so shot00 = take 18-106 and shot01 = take 107-199, back to back. The draft
+put shot00 mid-take and called shot01 a reference insert because "its frames were already used": wrong
+when she performs every shot; check the sheets before trusting that note. The font auto-match picked
+Open Sans Bold, visibly heavier than the reference; DM Sans at weight 550 matched (a plan `font` can be a
+dict with `path` and `axes`, so any weight of a variable font works). *(plan-level)*
