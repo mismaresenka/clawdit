@@ -13,7 +13,7 @@ from motion import probe, motion_curve
 from textfind import find_text
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 10     # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 13     # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 CUT_SOFT_HIST = 0.15      # a cut between shots with the same colours: some colour change ...
@@ -38,6 +38,13 @@ def read_frames(path):
         ok, f = cap.read()
         if not ok: break
         yield f
+
+
+def picture_share(f):
+    """Share of the frame's rows that are picture rather than black framing (a row of caption text on
+    black is mostly dark, so it doesn't count)."""
+    g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+    return float(((g > 24).mean(axis=1) > 0.5).mean())
 
 
 def get_frame(path, i):
@@ -295,6 +302,38 @@ def dedupe_rows(blk):
     return out
 
 
+def find_flashes(lum, min_ramp=5, peak=240):
+    """[(cut frame, fade-out frames, fade-in frames)] of fades through white: the picture brightens to
+    white, then a new shot comes out of the white. The cut is the frame after the whitest one.
+    (Fades to or from black at a shot's edge: fade_to_black.)"""
+    out, i, L = [], 1, np.asarray(lum, float)
+    while i < len(L) - 1:
+        if L[i] >= peak and L[i] >= L[i - 1] and L[i] >= L[i + 1]:
+            a = i
+            while a > 0 and L[a - 1] < L[a] - 0.5: a -= 1
+            b = i
+            while b < len(L) - 1 and L[b + 1] < L[b] - 0.5: b += 1
+            # frames a and b are the clear ends of the ramps: faded are a+1..i (fade-out) and i+1..b-1 (fade-in)
+            if i - a >= min_ramp and b - i >= min_ramp: out.append((i + 1, i - a, b - i - 1)); i = b
+        i += 1
+    return out
+
+
+def fade_to_black(lum, a, b, min_ramp=5, dark=20):
+    """(fade-out frames, fade-in frames) of shot [a, b): the picture darkens steadily to black over its
+    last frames, or comes up steadily from black over its first frames (0 when it doesn't)."""
+    L = np.asarray(lum, float); fo = fi = 0
+    if b - a > 2 * min_ramp and L[b - 1] < dark:
+        k = b - 1
+        while k > a and L[k - 1] > L[k] + 0.5: k -= 1
+        if b - k - 1 >= min_ramp and L[k] > 2 * dark: fo = b - k - 1      # frame k is the last clear one
+    if b - a > 2 * min_ramp and L[a] < dark:
+        k = a
+        while k < b - 1 and L[k + 1] > L[k] + 0.5: k += 1
+        if k - a >= min_ramp and L[k] > 2 * dark: fi = k - a
+    return fo, fi
+
+
 def find_cuts(hdist, diffs):
     """[(frame, histogram distance)] of the hard cuts, from per-frame colour distances and mean grey differences."""
     hd, dd = np.array(hdist, float), np.array(diffs, float); cuts = []
@@ -317,7 +356,7 @@ def analyze(path, out_dir, texts=()):
     cx, cy, cw, ch = content
 
     # ---- one pass: cuts, frame differences, OCR samples (frames with text kept, JPEG-compressed)
-    prev_hist, prev_small, hdist, diffs, samples, kept = None, None, [0.0], [], [], {}
+    prev_hist, prev_small, hdist, diffs, samples, kept, lum = None, None, [0.0], [], [], {}, []
     workers = os.cpu_count() or 4; pool = ThreadPoolExecutor(workers); pending = deque()
     def collect():
         fi, fut, jpg = pending.popleft(); hits = fut.result()
@@ -329,7 +368,7 @@ def analyze(path, out_dir, texts=()):
         small = cv2.resize(roi, (160, int(160 * ch / cw)))
         hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
         hist = cv2.calcHist([hsv], [0, 1], None, [32, 32], [0, 180, 0, 256]); cv2.normalize(hist, hist)
-        gs = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        gs = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32); lum.append(float(gs.mean()))
         if prev_hist is not None:
             hdist.append(float(cv2.compareHist(prev_hist, hist, cv2.HISTCMP_BHATTACHARYYA)))
             diffs.append(float(np.abs(gs - prev_small).mean()))
@@ -347,6 +386,8 @@ def analyze(path, out_dir, texts=()):
     # changes on every frame and is not a cut)
     cuts = find_cuts(hdist, diffs)
     frame = lambda i: cv2.imdecode(kept[i], cv2.IMREAD_COLOR)
+    flashes = find_flashes(lum)
+    cuts = [c for c in cuts if not any(abs(c[0] - f[0]) <= 3 for f in flashes)] + [(f[0], 1.0) for f in flashes]
     bounds = sorted(set([0, nframes] + [c for c, _ in cuts]))
 
     # ---- OCR hits -> line events (tolerating unread frames), merged when they are the same line.
@@ -452,6 +493,14 @@ def analyze(path, out_dir, texts=()):
         shots.append(dict(id="shot%02d" % i, start_frame=a, end_frame=b, frames=b - a,
                           start_s=round(a / fps, 3), end_s=round(b / fps, 3),
                           kind="still" if p95 < STILL_DIFF else "video", motion_p95=round(p95, 3)))
+        fo, fi_ = fade_to_black(lum, a, b)
+        if fo: shots[-1]["fade_out"] = dict(frames=fo, color=[0, 0, 0])
+        if fi_: shots[-1]["fade_in"] = dict(frames=fi_, color=[0, 0, 0])
+        for c_, fo, fi_ in flashes:            # a fade through white at this shot's start or end
+            if c_ == b: shots[-1]["fade_out"] = dict(frames=fo, color=[255, 255, 255])
+            if c_ == a: shots[-1]["fade_in"] = dict(frames=fi_, color=[255, 255, 255])
+        fr_ = [get_frame(path, int(a + (b - a) * q)) for q in (0.25, 0.5, 0.75)]
+        shots[-1]["picture"] = round(float(np.mean([picture_share(x[cy:cy + ch, cx:cx + cw]) for x in fr_ if x is not None] or [1.0])), 3)
 
     # ---- motion (inside content, caption areas masked)
     masks = []

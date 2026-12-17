@@ -69,6 +69,18 @@ def case_trim():
     flash = dict(P, split={"shot00": [60]}, segments=[dict(P["segments"][0], shot="shot00a", fade_out=dict(frames=6, color=[255, 255, 255])),
                                                        dict(shot="shot00b", source="reference")])
     render_verify("case_trim", flash, "flash")
+    s0 = P["segments"][0]   # flash between two parts of the take: fade out to white, then fade in from white
+    flash_in = dict(P, split={"shot00": [60]}, segments=[dict(s0, shot="shot00a", fade_out=dict(frames=6, color=[255, 255, 255])),
+                    dict(s0, shot="shot00b", source_in_frame=s0["source_in_frame"] + 60, fade_in=dict(frames=8, color=[255, 255, 255]))])
+    render_verify("case_trim", flash_in, "flash_in")
+    sys.path.insert(0, PIPE); import analyze_ref
+    lum = [86] * 198 + [87 + 5.6 * k for k in range(31)] + [250 - 5.1 * k for k in range(1, 33)] + [93] * 50   # measured shape, job 8bfcdd
+    fl = analyze_ref.find_flashes(lum)
+    check("cuts: a fade through white is a cut at the white frame's end", len(fl) == 1 and fl[0][0] == 229 and fl[0][1] >= 28 and fl[0][2] >= 28, str(fl))
+    check("cuts: a single bright frame is no flash", analyze_ref.find_flashes([90] * 50 + [250] + [90] * 50) == [])
+    lum = [130] * 104 + [130 - 6.1 * k for k in range(1, 21)] + [3] * 67   # measured shape, job 6bbeed: fade to black, then a black insert
+    check("cuts: a shot fading to black at its end", analyze_ref.fade_to_black(lum, 0, 124) == (20, 0) and analyze_ref.fade_to_black(lum, 124, 191) == (0, 0),
+          str((analyze_ref.fade_to_black(lum, 0, 124), analyze_ref.fade_to_black(lum, 124, 191))))
 
 
 def case_still():

@@ -9,9 +9,14 @@ Format: **situation**: what was done. *(pipeline change, if any)*
 What the pipeline still can't do on its own, and the current workaround. Update after every job:
 add new gaps, delete closed ones. A gap seen in two or more jobs is next in line for a pipeline fix.
 
-- **OCR garbles the first line of outlined captions** ("When hea isk S me}", "He asked] tter shower ples"):
-  the block, colour and timing are right now, the text isn't. Workaround: read the crop and set `text`
-  (step 4 does this anyway). Fix idea: OCR the clean white-letter mask when an outline is detected.
+- **OCR garbles outlined captions**: no longer matters for studio requests (the brief gives the exact
+  text). Still matters for references without a brief: read the crop and set `text`.
+- **Emoji named only in words in the brief** ("and a face-palm emoji"): the draft flags it; add the emoji
+  by hand from the crop.
+- **Draft picks a window that misses the reference's opening action** (job 6bbeed: started with her
+  already in the doorway; the reference opens on the closed door). Overridden by hand, first time.
+  Fix idea if it repeats: when the reference opens without her face, start the first shot's window at
+  the take's earliest usable frame.
 - **Draft calls a performed shot an "insert"** when its take frames were already given to another shot
   (2 of 3 jobs). Workaround: choose windows by gesture from the frame grids. Fix idea: assign windows
   to all performed shots together, in order, instead of first come first served.
@@ -19,8 +24,10 @@ add new gaps, delete closed ones. A gap seen in two or more jobs is next in line
   Workaround: compare candidates side by side and set `font` with `axes` (variable weight). Fix idea:
   match weight by stroke width as a second step.
 - **Emoji sequences join only with Apple's emoji font**: on Windows/Linux, 🤦‍♀️ still draws as 🤦 + a gap.
-- **fade_out only**: no fade-in, and a fade can't start before its segment (the reference's fade began
-  in the previous shot; ours starts at the split). Close enough so far (0.1-0.2 s).
+- **A fade can't start before its segment** (the reference's fade began in the previous shot; ours starts
+  at the split). Close enough so far (0.1-0.2 s). fade_in now exists, and fades through white and to/from
+  black are detected and drafted automatically.
+- **Camera filters (dog ears and nose) in the reference** can't be drawn: the shot shows her own face.
 - **Captions over a fade stay fully opaque** (the reference's caption fades with the picture). White
   text over a white fade hides it anyway; a dark caption would show.
 - **One continuous take covering a reference cut**: the cut becomes two neighbouring take frames,
@@ -218,3 +225,31 @@ shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup
 - Lightpanda was tested as a lighter browser and rejected: the site never got past "Loading...", the
   upload peaked at 1.1 GB (Playwright sends the file over CDP) against 230-360 MB in Chromium, and its
   sign-in doesn't survive a restart.
+
+## Five studio requests (2026-12-17, jobs 96f68e, 6bbeed, 0a45d6, 8bfcdd, b956c7; pipeline changes)
+- **studio.py pull**: downloads need the browser's cookies (plain urllib gets 403; links are relative).
+  A request can hold several files, one raw clip each, sharing one reference (puppy request: 2).
+- **Multi-part briefs** ('Part 1: "I asked the universe "what door..."" in the middle...'): the caption
+  text ends at the last quote followed by where it goes. *(studio.brief_captions)*
+- **Captions split into pieces again (3 of 5 jobs)**: outlined text over changing footage read in other
+  colours, rows re-read later, burned-in text of added clips. With the brief's texts, lines that are
+  parts of one brief caption, stacked and on screen together, form one block; a row read twice keeps
+  its widest reading; on-screen text not in the brief is left out with a CHECK note.
+  *(analyze_ref.group_blocks/dedupe_rows/brief_of, prepare.brief_texts)*
+- **Line breaks for the brief's text**: OCR's characters per line misled (dropped words); measured
+  pixel widths alone misled (characters differ in width). Measuring candidate splits in the matched
+  font against the reference's line widths got all 7 captions right. *(prepare.wrap_like)*
+- **Added clips framed on black taken for her performance** ("REQUEST TO JOIN" bar, 4 clips under "the
+  videos:"): shots where under 60% of the frame is picture are added clips (measured 8-31%; her shots
+  97-100%). *(analyze_ref.picture_share, shot "picture")*
+- **Take that opens like the reference (closed door, she walks in) was cut as setup**: when the
+  reference itself opens without her face for N frames, the take may too. *(align.take_range/faces)*
+- **Flash between two raw clips** (fade to white, cut at the white frame, fade from white) wasn't a cut:
+  now detected, split, and drafted as fade_out + fade_in on the takes. Fade to black before an added
+  clip: detected and drafted the same way. *(analyze_ref.find_flashes/fade_to_black, render fade_in)*
+- **Take at 30 fps in a 29.19 fps reel drifted 2 frames, and a reference segment lost its last frame**:
+  render resampled by time with fps= up front. Frames now map one to one (setpts=N/(fps*TB)), as the
+  plan, analysis and verify count them; a 30 fps take plays 2.7% slower (unnoticeable, audio is the
+  reference's). verify pads a short output so it reports instead of crashing.
+- **clean.py keeps only plan.json**, so the brief now also lives in plan.json ("studio").
+- Don't run two test suites at once: each clears tests/_work/output at start.

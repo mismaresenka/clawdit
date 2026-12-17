@@ -108,7 +108,7 @@ def brief_texts(plan, A, sorted_from, notes):
     plan["captions"] = keep
     for i in sorted(set(range(len(want))) - got):
         notes.append("captions: brief caption %r was not found on screen by OCR: add it by hand, CHECK" % want[i])
-    notes.append("captions: AUTO text from the studio brief (exact copy), line breaks as OCR saw them")
+    notes.append("captions: AUTO text from the studio brief (exact copy), line breaks matched to the reference's line widths")
     if "emoji" in sorted_from.get("brief", "").lower():
         notes.append("captions: the brief mentions an emoji, which it gives only in words: add it from the crop, CHECK")
 
@@ -174,8 +174,10 @@ def main(job):
     if old.get("reference_stamp") == stamp and os.path.exists(os.path.join(work, "ref_analysis.json")):
         A = json.load(open(os.path.join(work, "ref_analysis.json"), encoding="utf-8"))
     else:
-        sf_ = os.path.join(work, "sorted_from_inbox.json")
-        A = analyze(ref["path"], work, (json.load(open(sf_, encoding="utf-8")).get("captions") or []) if os.path.exists(sf_) else [])
+        sf_, pj_ = os.path.join(work, "sorted_from_inbox.json"), os.path.join(work, "plan.json")
+        texts = json.load(open(sf_, encoding="utf-8")).get("captions") if os.path.exists(sf_) else \
+            json.load(open(pj_, encoding="utf-8")).get("studio", {}).get("captions") if os.path.exists(pj_) else None
+        A = analyze(ref["path"], work, texts or [])
     J["reference_stamp"] = stamp
     shot_sheet(A, os.path.join(work, "sheets", "ref_shots.png"))
     # numbered frame grids (reference + each take) are made in the background while takes are matched
@@ -193,12 +195,21 @@ def main(job):
     plan = dict(analysis="ref_analysis.json",
                 output=dict(width=1080, height=1920, crf=18, preset="veryfast"),
                 segments=[], captions=[dict(id=c["id"]) for c in A["captions"]], notes=[])
-    sf = os.path.join(work, "sorted_from_inbox.json")
-    brief_texts(plan, A, json.load(open(sf, encoding="utf-8")) if os.path.exists(sf) else {}, plan["notes"])
+    # the studio brief (title, exact captions) also lives in the plan, which is all clean.py keeps
+    sf, pj = os.path.join(work, "sorted_from_inbox.json"), os.path.join(work, "plan.json")
+    studio = json.load(open(sf, encoding="utf-8")) if os.path.exists(sf) else \
+        json.load(open(pj, encoding="utf-8")).get("studio", {}) if os.path.exists(pj) else {}
+    studio = {k: studio[k] for k in ("title", "captions", "brief") if k in studio}
+    if studio: plan["studio"] = studio
+    brief_texts(plan, A, studio, plan["notes"])
     used = {}                                  # raw take -> frame ranges already given to earlier shots
     span = lambda c_: (c_["source_in_frame"], c_.get("source_out_frame", c_["source_in_frame"] + (1 if c_["mode"] == "hold" else
                        s["frames"] - c_.get("pad_end", 0) - c_.get("pad_start", 0) - c_.get("timeline_trim_start", 0))))
     for s in A["shots"]:
+        if s.get("picture", 1) < 0.6:          # a clip framed on black (game UI, other videos): never a full-frame take
+            plan["segments"].append(dict(shot=s["id"], source="reference"))
+            plan["notes"].append("%s (%s): AUTO reference - only %d%% of the frame is picture (framed on black), so it is an added clip"
+                                 % (s["id"], s.get("kind", "video"), 100 * s["picture"])); continue
         c = cands[s["id"]]["candidates"]
         free = [c_ for c_ in c if not any(a < span(c_)[1] and span(c_)[0] < b for a, b in used.get(c_["raw"], []))]
         top = free[0] if free else None
@@ -209,6 +220,8 @@ def main(job):
             seg = dict(shot=s["id"], source=os.path.relpath(top["raw"], work), mode=top["mode"], source_in_frame=top["source_in_frame"])
             for k in ("source_out_frame", "pad_end", "pad_start"):
                 if k in top: seg[k] = top[k]
+            for k in ("fade_out", "fade_in"):          # the reference fades this shot through white: the take must too
+                if k in s: seg[k] = s[k]
             if top.get("timeline_trim_start"): plan["timeline"] = dict(trim_start=top["timeline_trim_start"])
             plan["notes"].append("%s (%s): AUTO %s - %s" % (s["id"], s.get("kind", "video"), top["mode"], top.get("reason", "")))
         else:

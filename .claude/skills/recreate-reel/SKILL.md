@@ -53,7 +53,10 @@ Folders stay tidy (user's rule): the deliverable and its `_review.mp4` land in `
 for every job; render and verify put them there), and everything else stays in the job's hidden
 `.work/`. Put your own scratch files (frame grids, crops) in `.work/` or the session scratchpad, never
 next to the user's media or videos.
-0. **Inbox** (when asked to process the inbox): run `python pipeline/sort_inbox.py`, open
+0. **Studio requests** (when asked to process the studio's requests): run `python pipeline/studio.py pull`,
+   then `python pipeline/sort_inbox.py --apply`. pull downloads every assigned request (its reference and
+   every raw clip; a request can have several) and records the pairing and the brief, so no pairing by eye.
+   **Inbox** (when asked to process the inbox): run `python pipeline/sort_inbox.py`, open
    `inbox/.groups.png`, and check that each raw take recreates its row's reference. Fix wrong
    rows in `inbox/.groups.json`. For rows marked "no usable download times", pair the files by eye.
    Then run `python pipeline/sort_inbox.py --apply` and do steps 1–8 for every new job.
@@ -69,7 +72,10 @@ next to the user's media or videos.
    - Still photo: `<shot>_stills.png` shows the reference and the best frames. Pick the frame
      whose pose and expression match best, with eyes open and no blur. Never pick a blink or a
      half-turn.
-4. **Captions.** OCR is a first draft and the crop image is the truth. Open each
+4. **Captions.** For studio requests the draft already has the brief's exact text (line breaks matched
+   to the reference) and leaves out on-screen text that isn't in the brief (burned into an added clip,
+   or OCR noise): check those CHECK notes against the crop, and add any emoji the brief names in words.
+   Otherwise OCR is a first draft and the crop image is the truth. Open each
    `.work/captions/caption_NN.png` and read it yourself. Set `"text"` exactly as shown, using
    `\n` between lines, and keep punctuation and emojis. If the crop clearly looks like a different
    bundled font, set `"font"`. If you can see a caption in the reference that OCR missed, add it
@@ -100,7 +106,11 @@ next to the user's media or videos.
 10. **Upload** (only once the user has watched the video in `output/` and approved it):
    `python pipeline/studio.py push jobs/<name> [...]`. It finds the site request from the raw take's
    name (`d_<id>`), uploads the video and clicks "Submit for review", checks the request left the
-   Editing list, and records `submitted` in `plan.json` so it never sends twice. If it says
+   Editing list, and records `submitted` in `plan.json` so it never sends twice. Studio rule: a request
+   with several raw clips has one file per clip and leaves the list only when one file is left, while
+   uploading to every file duplicates the cut. So push first archives the other files ("Archive file",
+   checked one by one; never "Archive request"), keeping the clip the plan uses most, then uploads to it.
+   An archived file by mistake shows under Editing > Archived. If it says
    "signed out", ask the user for the emailed sign-in code (the only manual step).
 11. **Clean** (always, last): `python pipeline/clean.py jobs/<name>`. It deletes everything in the
    job's `.work/` except `plan.json` (user's rule) and refuses if verify hasn't passed. To change a

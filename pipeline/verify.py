@@ -12,7 +12,7 @@ import sys, os, json, subprocess
 import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from motion import probe, frames
-from render import output_path, sidecar, fade_factors
+from render import output_path, sidecar, fade_factors, fade_curve
 from align import take_range
 
 
@@ -73,23 +73,29 @@ def main(plan_path):
     # mask caption areas when comparing pictures
     W, H = po["width"], po["height"]
     O = small(out_path); h, w = O.shape[1:]
+    need = max(seg["pos"] + seg["n"] for seg in R["segments"])
+    if 0 < len(O) < need:   # a short output already fails "frame count": pad it so the segment checks report instead of crashing
+        O = np.concatenate([O, np.repeat(O[-1:], need - len(O), axis=0)])
     mask = np.ones((h, w), bool)
     for c in R["captions"]:
         x, y, bw, bh = c["box"]
         mask[max(0, int(y / H * h) - 1):int((y + bh) / H * h) + 2, max(0, int(x / W * w) - 1):int((x + bw) / W * w) + 2] = False
 
-    def faded(seg, X):   # what the source frames X become after the segment's fade_out
-        f = np.array(fade_factors(seg, len(X)), np.float32)[:, None, None]
-        if not f.any(): return X
-        r_, g_, b_ = seg["fade_out"].get("color", [255, 255, 255])
-        return X * (1 - f) + (0.299 * r_ + 0.587 * g_ + 0.114 * b_) * f
+    def faded(seg, X):   # what the source frames X become after the segment's fade_out / fade_in
+        for kind in ("fade_out", "fade_in"):
+            f = np.array(fade_curve(seg, kind, len(X)), np.float32)[:, None, None]
+            if not f.any(): continue
+            r_, g_, b_ = seg[kind].get("color", [255, 255, 255])
+            X = X * (1 - f) + (0.299 * r_ + 0.587 * g_ + 0.114 * b_) * f
+        return X
 
     boundaries, cache, ref_match = [], {}, set()   # ref_match: output frames identical to their reference frame
-    fading = set()   # output frames inside a planned fade_out: a jump there is the plan's own change
+    fading = set()   # output frames inside a planned fade: a jump there is the plan's own change
     for seg in R["segments"]:
         pos, n, mode = seg["pos"], seg["n"], seg["mode"]
         boundaries.append(pos)
         fading.update(pos + i for i, f in enumerate(fade_factors(seg, n)) if f)
+        if seg.get("fade_in"): fading.add(pos + int(seg["fade_in"]["frames"]))   # the fade-in's last step lands on its first clear frame
         if mode == "reference":                    # reference frames, placed exactly as render.py did
             px, py, fw, fh = seg.get("place", [0, 0, W, H])
             key = ("reference", px, py, fw, fh)

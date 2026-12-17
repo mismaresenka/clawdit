@@ -78,11 +78,19 @@ def plan_shots(plan, A):
     return out
 
 
-def fade_factors(seg, n):
-    """Per output frame of a segment, how far it is faded toward fade_out's colour (0 = not at all)."""
-    f = [0.0] * n; N = int(seg.get("fade_out", {}).get("frames", 0))
-    for k in range(N): f[n - N + k] = (k + 1) / (N + 1)
+def fade_curve(seg, kind, n):
+    """Per output frame of a segment, how far its fade_out or fade_in has turned it into the fade's colour
+    (0 = not at all). These are exactly ffmpeg's fade steps as render.py sets them up."""
+    f = [0.0] * n; N = int(seg.get(kind, {}).get("frames", 0))
+    for k in range(N):
+        if kind == "fade_out": f[n - N + k] = (k + 1) / (N + 1)
+        else: f[k] = 1 - k / N
     return f
+
+
+def fade_factors(seg, n):
+    """Per output frame, how far it is faded by either fade (0 = not at all)."""
+    return [max(a, b) for a, b in zip(fade_curve(seg, "fade_out", n), fade_curve(seg, "fade_in", n))]
 
 
 def effective_segments(plan, A):
@@ -95,8 +103,8 @@ def effective_segments(plan, A):
         a, b = max(shot["start_frame"], t0), min(shot["end_frame"], t1)
         if b <= a: continue
         n = b - a
-        if not 0 <= int(seg.get("fade_out", {}).get("frames", 0)) < n:
-            sys.exit("%s: fade_out frames must be fewer than the shot's %d frames" % (seg["shot"], n))
+        if not 0 <= int(seg.get("fade_out", {}).get("frames", 0)) + int(seg.get("fade_in", {}).get("frames", 0)) < n:
+            sys.exit("%s: fade_out + fade_in frames must be fewer than the shot's %d frames" % (seg["shot"], n))
         src = seg.get("source", "reference")
         mode = "reference" if src == "reference" else seg.get("mode", "trim")
         e = dict(seg, shot_frames=[a, b], pos=pos, n=n, mode=mode, ref_offset=a - shot["start_frame"])
@@ -156,23 +164,26 @@ def main(plan_path):
         n, mode = seg["n"], seg["mode"]
         src = seg.get("source", "reference")
         k = inp(src)
-        f = ["fps=%s" % fps]
+        # frames map one to one (source frame k -> output slot k), as the plan, analysis and verify count them:
+        # no fps= resampling up front, which drifts a take of another frame rate and can drop a stream's last frame
+        one = "setpts=N/(%s*TB)" % fps
+        f = []
         if mode == "reference":
             a = seg["shot_frames"][0]
-            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + n), "setpts=PTS-STARTPTS"]
+            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + n), one]
             if A["letterboxed"]: f.append("crop=%d:%d:%d:%d" % (cw, ch, cx, cy))
         elif mode == "hold":
             a = int(seg["source_in_frame"])
-            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + 1), "setpts=PTS-STARTPTS",
+            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + 1), one,
                   "tpad=stop=%d:stop_mode=clone" % (n - 1)]
         elif mode == "retime":
             a, b = int(seg["source_in_frame"]), int(seg["source_out_frame"])
-            f += ["trim=start_frame=%d:end_frame=%d" % (a, b), "setpts=(PTS-STARTPTS)*%f" % (n / (b - a))]
+            f += ["trim=start_frame=%d:end_frame=%d" % (a, b), "setpts=N*%f/(%s*TB)" % (n / (b - a), fps)]
             if seg.get("interpolate") == "blend": f.append("minterpolate=fps=%s:mi_mode=blend" % fps)
             f += ["fps=%s" % fps, "tpad=stop=%d:stop_mode=clone" % 2, "trim=end_frame=%d" % n, "setpts=PTS-STARTPTS"]
         else:   # trim (+ pads)
             a = int(seg["source_in_frame"]); m = seg["take_frames"]
-            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + m), "setpts=PTS-STARTPTS"]
+            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + m), one]
             if seg["pad_start"] or seg["pad_end"]:
                 f.append("tpad=start=%d:stop=%d:start_mode=clone:stop_mode=clone" % (seg["pad_start"], seg["pad_end"]))
         fit = seg.get("fit", "fill" if mode != "reference" else "fit")
@@ -205,6 +216,9 @@ def main(plan_path):
         if seg.get("fade_out"):
             N = int(seg["fade_out"]["frames"]); r_, g_, b_ = seg["fade_out"].get("color", [255, 255, 255])
             f.append("fade=t=out:start_frame=%d:nb_frames=%d:color=0x%02x%02x%02x" % (n - N - 1, N + 1, r_, g_, b_))
+        if seg.get("fade_in"):
+            N = int(seg["fade_in"]["frames"]); r_, g_, b_ = seg["fade_in"].get("color", [255, 255, 255])
+            f.append("fade=t=in:start_frame=0:nb_frames=%d:color=0x%02x%02x%02x" % (N, r_, g_, b_))
         f += ["setsar=1", "format=yuv420p"]
         chains.append("[%d:v]%s[s%d]" % (k, ",".join(f), i)); labels.append("[s%d]" % i)
     chains.append("%sconcat=n=%d:v=1:a=0[base]" % ("".join(labels), len(labels)))

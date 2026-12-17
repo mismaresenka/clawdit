@@ -32,18 +32,34 @@ def raw_motion(work, path):
     subj, cam = motion_curves(path); np.savez(cache, subject=subj, camera=cam); return subj, cam
 
 
-def take_range(work, path, fps):
-    """(start, end, why) of the take without behind-the-scenes frames (frames.usable_range), cached per file."""
+def faces(work, path):
+    """Face track of a video (frames.face_track), cached per file."""
     import frames as fr
     st = os.stat(path)
     key = hashlib.md5(("faces1|%s|%d|%d" % (os.path.abspath(path), st.st_size, int(st.st_mtime))).encode()).hexdigest()[:12]
     cache = os.path.join(work, "motion", "%s_faces_%s.npz" % (os.path.splitext(os.path.basename(path))[0][:40], key))
     if os.path.exists(cache):
-        z = np.load(cache); fh, fy = z["h"], z["y"]
-    else:
-        fh, fy = fr.face_track(path)
-        os.makedirs(os.path.dirname(cache), exist_ok=True); np.savez(cache, h=fh, y=fy)
-    return fr.usable_range(fh, fy, fps, subj=raw_motion(work, path)[0])
+        z = np.load(cache); return z["h"], z["y"]
+    fh, fy = fr.face_track(path)
+    os.makedirs(os.path.dirname(cache), exist_ok=True); np.savez(cache, h=fh, y=fy)
+    return fh, fy
+
+
+def take_range(work, path, fps):
+    """(start, end, why) of the take without behind-the-scenes frames (frames.usable_range). When the
+    reference itself opens without her face (a door, a walk-in), the take may open that way too: that
+    much of its faceless start is performance, not setup."""
+    import frames as fr
+    fh, fy = faces(work, path)
+    lo, hi, why = fr.usable_range(fh, fy, fps, subj=raw_motion(work, path)[0])
+    a = os.path.join(work, "ref_analysis.json")
+    if lo and os.path.exists(a):
+        ref = json.load(open(a, encoding="utf-8"))["reference"]
+        lead = fr.usable_range(*faces(work, ref), fps)[0] if os.path.exists(ref) else 0
+        if lead:
+            lo = max(0, lo - lead)
+            why = "%s; the reference also opens without her face for %d frames, so the take may too (from frame %d)" % (why, lead, lo)
+    return lo, hi, why
 
 
 def score_windows(ref, raw, cam, fps):
