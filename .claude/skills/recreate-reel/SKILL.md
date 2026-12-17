@@ -28,6 +28,10 @@ Run every command from the project root, using `python` or `python3`, whichever 
    verify failures.
 4. **Rules that block progress get solved, not obeyed into a dead end.** Check the playbook, then
    `LEARNINGS.md`. If neither covers it, extend the pipeline.
+5. **When 1:1 is impractical, deliver the closest alternative** (user's rule): e.g. a text layout,
+   font or effect the pipeline can't reproduce, or footage that doesn't exist. Pick what looks closest,
+   flag it in `notes` and the report with what differs, and add the gap to `LEARNINGS.md` "Open gaps"
+   so a later job can close it.
 
 ## Steps
 Folders stay tidy (user's rule): the deliverable and its `_review.mp4` land in `output/` (one folder
@@ -66,9 +70,13 @@ next to the user's media or videos.
    Fix the plan if needed.
 8. **Report.** Give the output and review video paths and the verify result. Add a decisions
    table (shot or caption → what you chose → why → the alternative) and anything worth a quick
-   human look. Mention pipeline changes you made, and put any questions for the user last.
-9. **Learn.** If anything was new, add it to `LEARNINGS.md`: the situation, what you did, and
-   whether the pipeline changed.
+   human look. Then, always (user's rule), a **New problems and solutions** section: each problem
+   met for the first time, how it was solved (pipeline change with commit, plan-level fix, or an
+   alternative and what differs from 1:1), and whether it is still an open gap. Say "none" if there
+   were none. Say plainly where you were stuck and what would unblock you. Questions last.
+9. **Learn** (always): add the new problems, solutions, alternatives and decisions worth reusing
+   to `LEARNINGS.md`, and update its "Open gaps" list: add new gaps, remove the ones you closed. A
+   gap seen in two jobs is a candidate for a pipeline fix on the next job.
 10. **Clean** (always, last): `python pipeline/clean.py jobs/<name>`. It deletes everything in the
    job's `.work/` except `plan.json` (user's rule) and refuses if verify hasn't passed. To change a
    cleaned job later, run `prepare.py` again (rebuilds analysis and sheets), edit the kept

@@ -5,6 +5,31 @@ whenever something new comes up. Newest at the bottom.
 
 Format: **situation**: what was done. *(pipeline change, if any)*
 
+## Open gaps
+What the pipeline still can't do on its own, and the current workaround. Update after every job:
+add new gaps, delete closed ones. A gap seen in two or more jobs is next in line for a pipeline fix.
+
+- **OCR breaks multi-line captions apart** (3 of 3 jobs, 2026-12-17): lines read as separate captions,
+  a line missed for the first frames, the dark outline winning the text-colour vote, a plain caption
+  marked boxed. Workaround: rebuild one caption in the plan from the crops (`lines` with each line's
+  `glyph_bbox`, white + outline). Fix idea: merge lines that overlap in time and stack vertically with
+  the same style into one block, and prefer the inner colour when an outline is detected.
+- **Draft calls a performed shot an "insert"** when its take frames were already given to another shot
+  (2 of 3 jobs). Workaround: choose windows by gesture from the frame grids. Fix idea: assign windows
+  to all performed shots together, in order, instead of first come first served.
+- **Font auto-match picks too heavy a weight** (2 of 3 jobs): Open Sans Bold for a medium sans.
+  Workaround: compare candidates side by side and set `font` with `axes` (variable weight). Fix idea:
+  match weight by stroke width as a second step.
+- **Emoji sequences join only with Apple's emoji font**: on Windows/Linux, 🤦‍♀️ still draws as 🤦 + a gap.
+- **fade_out only**: no fade-in, and a fade can't start before its segment (the reference's fade began
+  in the previous shot; ours starts at the split). Close enough so far (0.1-0.2 s).
+- **Captions over a fade stay fully opaque** (the reference's caption fades with the picture). White
+  text over a white fade hides it anyway; a dark caption would show.
+- **One continuous take covering a reference cut**: the cut becomes two neighbouring take frames,
+  so it reads as a soft cut. No fix needed unless the user minds.
+- **Deliverable names stop at 80 characters**, cutting long captions mid-sentence. Set `output.path`
+  if the name matters.
+
 - **Raw take recorded narrower than 9:16 (1576×3838, cropped on the phone)**: a 9:16 crop keeps
   only 73% of the height. Set `reframe.y` around 0.15 so the head stays in frame, and move the
   caption above the head with `center` [0.5, 0.16].

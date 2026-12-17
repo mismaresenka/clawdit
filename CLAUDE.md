@@ -19,3 +19,15 @@ Work autonomously. The user expects finished videos, not questions. Make the jud
 record them in the plan notes and the report, and only ask about true blockers, as defined in the
 skill, at the end. When the pipeline can't handle a situation, improve it following the skill's
 protocol (tests must pass, changes committed, `LEARNINGS.md` updated) and carry on.
+
+## How the user wants this to evolve (standing rules)
+- The pipeline is not perfect and the user can't foresee every problem a clip will bring. Every new
+  reference is a chance to improve it: when something goes wrong, fix it in the pipeline (general fix +
+  test) rather than only patching the plan, unless a plan-level fix is clearly enough.
+- When a 1:1 copy is impractical (an unusual text layout, an effect the pipeline can't draw, footage
+  that doesn't exist), deliver the closest alternative instead of stalling, and say exactly what differs
+  and what would make it exact.
+- After every output, report the new problems met and how each was solved (or approximated), and
+  any decision worth revisiting. Say plainly when you were stuck and what would unblock you.
+- Keep the knowledge cumulative: every new problem, solution, alternative and open gap goes into
+  `LEARNINGS.md`, so later jobs start from what earlier ones learned.
