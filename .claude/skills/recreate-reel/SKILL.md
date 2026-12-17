@@ -97,7 +97,12 @@ next to the user's media or videos.
 9. **Learn** (always): add the new problems, solutions, alternatives and decisions worth reusing
    to `LEARNINGS.md`, and update its "Open gaps" list: add new gaps, remove the ones you closed. A
    gap or override seen in two jobs is a candidate for a pipeline fix on the next job.
-10. **Clean** (always, last): `python pipeline/clean.py jobs/<name>`. It deletes everything in the
+10. **Upload** (only once the user has watched the video in `output/` and approved it):
+   `python pipeline/studio.py push jobs/<name> [...]`. It finds the site request from the raw take's
+   name (`d_<id>`), uploads the video and clicks "Submit for review", checks the request left the
+   Editing list, and records `submitted` in `plan.json` so it never sends twice. If it says
+   "signed out", ask the user for the emailed sign-in code (the only manual step).
+11. **Clean** (always, last): `python pipeline/clean.py jobs/<name>`. It deletes everything in the
    job's `.work/` except `plan.json` (user's rule) and refuses if verify hasn't passed. To change a
    cleaned job later, run `prepare.py` again (rebuilds analysis and sheets), edit the kept
    `.work/plan.json`, then render and verify; it re-renders under the same name.

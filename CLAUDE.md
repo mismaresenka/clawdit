@@ -11,6 +11,10 @@ Recreates viral reference reels from the model's raw takes.
 - `output/`: every job's finished video and its `_review.mp4` comparison, all in this one folder and
   nothing else (user's rule). Never leave working files in `jobs/<name>/`, `inbox/` or `output/`.
 - `pipeline/`: the scripts. `pipeline/tests/run_tests.py` is the regression suite.
+- Studio site (studio.elevatedlife.management): `pipeline/studio.py push` uploads approved videos
+  (the user approves by watching `output/`; never upload before that). Sign-in lives in the browser
+  profile `~/.cache/clawdit-playwright-profile`, outside the repo; its links carry a session token,
+  so never log or commit them.
 - `LEARNINGS.md`: situations already solved. Read it before a job and add to it after.
 
 To process the inbox or recreate a reel, follow `.claude/skills/recreate-reel/SKILL.md`.

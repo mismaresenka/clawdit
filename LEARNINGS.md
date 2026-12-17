@@ -205,3 +205,16 @@ Rule now (frames.stop_burst): in the last 3 s, a burst of subject motion above 5
 on this take, at most 1.7x on the two handheld takes (unchanged). When the clean part is shorter than the
 shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup check uses the same range.
 *(frames.stop_burst, usable_range(subj=), align.take_range; tests setup)*
+
+## Studio site upload (2026-12-17)
+- Each request's raw take is named after it (`d_<id>.mov` = `/pipeline?deliverable=d_<id>`), so jobs map
+  to requests with no lookup. The brief on the request page has the exact caption text ("[Text Overlay]
+  Exact English audience copy: ..."), which would replace retyping captions from OCR (next: pull it).
+- The file is sent only on "Submit for review". After that the request page still offers "Choose edit
+  file" and "No file yet.", so it can't tell you a cut was sent: the request leaving the Editing list
+  is the proof. studio.py checks that before and after, and records `submitted` in plan.json.
+- The Submitted list shows times as if local time were UTC ("sent 8 hours ago" right after sending,
+  from UTC+8). Ignore it.
+- Lightpanda was tested as a lighter browser and rejected: the site never got past "Loading...", the
+  upload peaked at 1.1 GB (Playwright sends the file over CDP) against 230-360 MB in Chromium, and its
+  sign-in doesn't survive a restart.
