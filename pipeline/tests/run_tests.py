@@ -160,6 +160,14 @@ def case_band():
           and max(st.get("text_color", [255])) < 80, str([(x["text"], x["style"].get("plate"), x["style"].get("plate_color"), x["style"].get("text_color")) for x in c]))
 
 
+def case_samepal():
+    sys.path.insert(0, PIPE); import analyze_ref
+    out = os.path.join(WORK, "samepal"); shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
+    A = analyze_ref.analyze(os.path.join(FIX, "extra", "ref_samepal.mp4"), out)
+    check("samepal: cut between shots with the same colours found", [s["start_frame"] for s in A["shots"]] == [0, 45],
+          str([(s["start_frame"], s["end_frame"]) for s in A["shots"]]))
+
+
 def case_setup():
     sys.path.insert(0, PIPE); import numpy as np, frames as fr
     N = 180; fh = np.full(N, 0.10); fy = np.full(N, 0.3)
@@ -189,10 +197,10 @@ def case_inbox():
 
 def main():
     want = sys.argv[1:]
-    if not os.path.exists(os.path.join(FIX, "extra", "ref_band.mp4")):
+    if not os.path.exists(os.path.join(FIX, "extra", "ref_samepal.mp4")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("setup", case_setup), ("inbox", case_inbox)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("setup", case_setup), ("inbox", case_inbox)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

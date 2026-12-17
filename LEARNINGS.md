@@ -105,3 +105,11 @@ Retimed (slowed) segments: render's setpts+fps chain puts source frame j on outp
 and each output frame shows the last source frame whose slot has started. verify's "floor"/"nearest"
 maps were off by one at factors like x1.26, so verify now also tries that exact "ffmpeg" map.
 Job 2 is now: take frames 33-128 slowed to 79%, 16/16.
+
+## Cut between two shots with the same colours (2026-12-17, job 2026-12-17_1417_fc0f65)
+The reference jumps at frame 89 from a close framing to a wider one of the same girl in front of the
+same wooden wall. The colour histogram barely moved (0.32, threshold 0.35), so the analysis saw one
+shot. The picture itself jumped: mean pixel difference 36.9, against about 9 on the frames around it.
+A cut now also counts when the colours change by more than 0.15 and the pixel difference is above 20
+and at least 3 times its neighbours'. *(analyze_ref CUT_SOFT_HIST/CUT_SOFT_DIFF, ANALYSIS_VERSION 7;
+test samepal)*

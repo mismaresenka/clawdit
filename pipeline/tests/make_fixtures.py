@@ -9,6 +9,7 @@
   case_letterbox  shot 1 full-frame video, shot 2 a letterboxed insert (black bars) with printed
               text on paper; one outlined caption runs across both         -> plain caption, not boxed
   extra/ref_band  a white header band with black text over the whole clip     -> kept as a plate
+  extra/ref_samepal  two shots of one picture, reframed: colours barely change -> still a cut at frame 45
 
 usage: python3 -I make_fixtures.py OUT_DIR
 """
@@ -107,6 +108,11 @@ def main(out):
     band.save(os.path.join(tmp, "band.png"))
     ff("-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=3", "-i", os.path.join(tmp, "band.png"),
        "-filter_complex", "[0:v][1:v]overlay=0:0,format=yuv420p", "-c:v", "libx264", os.path.join(d, "ref_band.mp4"))
+    # ---- extra/ref_samepal: the same picture panned, then cut to another framing of it at 1.5 s
+    ff("-f", "lavfi", "-i", "mandelbrot=s=1080x1600:r=30", "-frames:v", "1", os.path.join(tmp, "photo_big.png"))
+    ff("-loop", "1", "-r", "30", "-t", "3", "-i", os.path.join(tmp, "photo_big.png"), "-filter_complex",
+       "[0:v]split[a][b];[a]crop=720:1280:x='60+t*30':y=100,trim=0:1.5[s1];[b]crop=720:1280:x='330-t*30':y=260,trim=1.5:3,"
+       "setpts=PTS-STARTPTS[s2];[s1][s2]concat=n=2:v=1:a=0,format=yuv420p", "-c:v", "libx264", os.path.join(d, "ref_samepal.mp4"))
     print("fixtures in", out)
 
 

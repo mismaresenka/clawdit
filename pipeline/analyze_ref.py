@@ -11,9 +11,11 @@ from motion import probe, motion_curve
 from textfind import find_text
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 6      # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 7      # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
+CUT_SOFT_HIST = 0.15      # a cut between shots with the same colours: some colour change ...
+CUT_SOFT_DIFF = 20        # ... and the whole picture changes at once (mean grey-level difference, 160 px)
 GAP_FRAMES = 30           # a caption may go unread for up to 1 s and still be one caption
 SNAP_FRAMES = 6           # caption starts/ends this close to a cut are snapped onto it
 STILL_DIFF = 0.5          # 95th-percentile frame difference (grey levels, 160 px) below which a shot is a still photo
@@ -264,10 +266,14 @@ def analyze(path, out_dir):
     nframes = n
     # a cut is a jump that stands out from the frames around it (flashing or fast-changing footage
     # changes on every frame and is not a cut)
-    hd = np.array(hdist); cuts = []
+    hd, dd = np.array(hdist), np.array(diffs); cuts = []
     for i in range(1, len(hd)):
         nb = np.concatenate([hd[max(1, i - 5):i], hd[i + 1:i + 6]])
-        if hd[i] > CUT_THRESHOLD and (not len(nb) or hd[i] > 2.5 * np.median(nb) + 0.05):
+        nd = np.concatenate([dd[max(1, i - 5):i], dd[i + 1:i + 6]])
+        hard = hd[i] > CUT_THRESHOLD and (not len(nb) or hd[i] > 2.5 * np.median(nb) + 0.05)
+        # same colours on both sides (one room, two takes): the picture jump must dwarf its neighbours' motion
+        soft = hd[i] > CUT_SOFT_HIST and dd[i] > CUT_SOFT_DIFF and (not len(nd) or dd[i] > 3 * np.median(nd))
+        if hard or soft:
             if not cuts or i - cuts[-1][0] > 3: cuts.append((i, round(float(hd[i]), 3)))
     frame = lambda i: cv2.imdecode(kept[i], cv2.IMREAD_COLOR)
     bounds = sorted(set([0, nframes] + [c for c, _ in cuts]))
