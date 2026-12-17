@@ -33,5 +33,11 @@ protocol (tests must pass, changes committed, `LEARNINGS.md` updated) and carry 
   the result identical (parallel work, reuse, skipping repeated work) and make the pipeline produce what
   you would otherwise build by hand (grids, comparison sheets). Note in the report anything that was
   slow and how it could be faster; never trade a check or the output's quality for speed.
+- Pipeline first: the pipeline makes the video; the agent checks it and improves the pipeline, without
+  replacing it by hand work. Accept the draft unless it is wrong. Log every change to it as an
+  `OVERRIDE` in the plan notes and report the count per job; an override that repeats becomes a
+  pipeline fix. Keep the pipeline lean: add rules for problems likely to recur, check thresholds
+  against every past reference, and flag uncertainty instead of deciding silently. Reading the
+  caption crops and one look at the result stay with the agent, because verify can pass a wrong video.
 - Keep the knowledge cumulative: every new problem, solution, alternative and open gap goes into
   `LEARNINGS.md`, so later jobs start from what earlier ones learned.

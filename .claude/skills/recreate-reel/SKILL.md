@@ -34,6 +34,15 @@ Run every command from the project root, using `python` or `python3`, whichever 
    so a later job can close it.
 
 ## Steps
+**Pipeline first** (user's rule): the pipeline makes the video, and you check it and fix the pipeline;
+don't become the pipeline yourself. Render the draft as it is, then step in only where the pipeline
+flags doubt (weak or reused candidates, "AUTO reference" inserts, low OCR confidence) or where the
+result is visibly wrong. Each change you make to the draft is an **override**: write it in `notes` as
+`OVERRIDE <field>: <draft value> -> <your value> - <why>`, count it in the report, and when the same
+kind of override shows up in a second job, fix the pipeline instead (improvement protocol). Don't
+hand-tune what the draft already does acceptably. Two things stay with you, because verify can pass
+a wrong video: reading the caption crops, and one look at the result (step 7).
+
 Be fast (user's rule: deliver as quickly as possible at the same quality). Use what prepare already
 made instead of building your own: `.work/sheets/ref_frames.png` and `take<N>_frames.png` (numbered
 frames over the whole video, for matching gestures), `ref_shots.png`, the candidate sheets, and
@@ -52,7 +61,7 @@ next to the user's media or videos.
 2. Run `python pipeline/prepare.py jobs/<name>`. It prints, per shot, the kind (video or still
    photo), a strategy, ranked candidates with reasons and sheets, and the captions. It also writes
    `.work/plan.draft.json`, which already renders.
-3. **Review every shot** using `.work/sheets/ref_shots.png` and the candidate sheets:
+3. **Check every shot's draft choice** (accept it unless it is wrong) using `.work/sheets/ref_shots.png` and the candidate sheets:
    - She performed it, or it's an insert (meme, stock, other people)? Inserts get
      `"source": "reference"`.
    - Video shot: `<shot>_cand<N>.png` shows the reference (top) against what each candidate would
@@ -66,23 +75,28 @@ next to the user's media or videos.
    bundled font, set `"font"`. If you can see a caption in the reference that OCR missed, add it
    to the plan with `style` copied from a similar caption, plus `start_frame` and `end_frame`.
    Find frame numbers by extracting frames with ffmpeg.
-5. **Write `.work/plan.json`**, starting from the draft. Every choice gets a line in `notes`.
+5. **Write `.work/plan.json`**: copy the draft and change only what steps 3-4 found wrong, each
+   change an `OVERRIDE` line in `notes`. Fixing a caption's OCR text counts as an override too.
 6. Run `python pipeline/render.py jobs/<name>/.work/plan.json`, then
    `python pipeline/verify.py jobs/<name>/.work/plan.json`. If a check fails, fix the plan and
    render again, up to 3 times. If a check itself is wrong for a new situation (a false failure),
    that is a pipeline gap: use the improvement protocol. Never ignore a failure or weaken a check.
-7. **Look at the result.** Extract one frame per shot plus the first frame after each cut, and
-   check them: the caption doesn't cover a face, the subject is in frame, and no frame looks broken.
+7. **Look at the result** (never skipped: verify passed a video that showed her stopping the
+   recording). Extract one frame per shot, the first frame after each cut, and the last second of
+   every segment, and check them: no behind-the-scenes (setting up or stopping the camera), the
+   caption doesn't cover a face, the subject is in frame, and no frame looks broken.
    Fix the plan if needed.
 8. **Report.** Give the output and review video paths and the verify result. Add a decisions
    table (shot or caption → what you chose → why → the alternative) and anything worth a quick
    human look. Then, always (user's rule), a **New problems and solutions** section: each problem
    met for the first time, how it was solved (pipeline change with commit, plan-level fix, or an
    alternative and what differs from 1:1), and whether it is still an open gap. Say "none" if there
-   were none. Say plainly where you were stuck and what would unblock you. Questions last.
+   were none. Then **Manual overrides: N**, listing each override and whether it is a repeat (a
+   repeat means a pipeline fix is due). Say plainly where you were stuck and what would unblock you.
+   Questions last.
 9. **Learn** (always): add the new problems, solutions, alternatives and decisions worth reusing
    to `LEARNINGS.md`, and update its "Open gaps" list: add new gaps, remove the ones you closed. A
-   gap seen in two jobs is a candidate for a pipeline fix on the next job.
+   gap or override seen in two jobs is a candidate for a pipeline fix on the next job.
 10. **Clean** (always, last): `python pipeline/clean.py jobs/<name>`. It deletes everything in the
    job's `.work/` except `plan.json` (user's rule) and refuses if verify hasn't passed. To change a
    cleaned job later, run `prepare.py` again (rebuilds analysis and sheets), edit the kept
@@ -112,19 +126,24 @@ Per caption: `id`, `text`, `font` (a bundled name or a path), `center` `[x, y]`,
 ## Improving the pipeline
 Use this when a job needs something the plan can't express, or a check is wrong for a situation
 it never met.
-1. Make sure it's a real gap, not something a plan field already handles.
+1. Make sure it's a real gap, not something a plan field already handles. Keep the pipeline lean:
+   a rule goes in only if the problem is likely to come back. A one-off clip gets a plan-level fix
+   and a line in `LEARNINGS.md`.
 2. If the project isn't a git repository, run `git init` and commit everything first, so any
    change can be undone.
 3. Write a general fix in `pipeline/`: a feature or a rule, never a hack tied to one job's file
    names or frame numbers.
-4. Add a fixture and a test case that reproduce the situation, in
+4. Check every threshold against all past references, not only the clip that prompted it (rules
+   are tuned on few clips and can fit them too closely). When a value lands near a threshold, have
+   the pipeline say so in its notes instead of deciding silently.
+5. Add a fixture and a test case that reproduce the situation, in
    `pipeline/tests/make_fixtures.py` and `run_tests.py`.
-5. Run `python pipeline/tests/run_tests.py` (about 2 minutes). Everything must pass. If you can't
+6. Run `python pipeline/tests/run_tests.py` (about 1 minute). Everything must pass. If you can't
    make it pass, revert with `git checkout -- pipeline` and use the best plan-level workaround
    instead.
-6. Commit with a message like `pipeline: <what> (seen in <job>)`. If the analysis output
+7. Commit with a message like `pipeline: <what> (seen in <job>)`. If the analysis output
    changed, bump `ANALYSIS_VERSION` in `analyze_ref.py`. Add the case to `LEARNINGS.md`.
-7. Re-run the job with the improved pipeline.
+8. Re-run the job with the improved pipeline.
 
 Guardrails: never delete or weaken a verify check to get a pass, and never modify the user's source
 media. pip and npm packages are fine if you mention them in the report; don't install system
