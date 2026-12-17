@@ -187,3 +187,11 @@ All three references of 2026-12-17 had their multi-line caption split into piece
 3. Lines grouped only if they started and ended within 6 frames; a line OCR missed for its first
    second fell out. Lines now group when most of the shorter one's time overlaps.
 *(analyze_ref.ring_of, line_from_event, group_blocks, ANALYSIS_VERSION 9; tests stack)*
+
+## Speed (user's rule, 2026-12-17)
+Analysis spent 97% of its time in Tesseract (1,125 calls for a 12 s reel, each using OpenMP threads).
+OCR now runs on all cores with one thread per call: 100 s -> 16 s, output byte-identical. prepare also
+makes the numbered frame grids (`sheets/ref_frames.png`, `take<N>_frames.png`, in the background while
+takes are matched) and caption font sheets (`captions/caption_NN_fonts.png`) that every job needed by
+hand. Cold prepare for a 12 s reel: ~2 min -> 23 s; render 5 s; verify 8 s. Next candidates if needed:
+take matching (11 s: face track, motion, candidate sheets) could run per take in parallel.

@@ -16,10 +16,13 @@ Writes into jobs/<name>/.work/ (hidden: the job folder shows only the user's med
 plan.draft.json (top-scoring candidate per shot - must be checked against the sheets before use).
 """
 import sys, os, re, json, subprocess
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np, cv2
+from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from analyze_ref import analyze, ANALYSIS_VERSION
 import align
+from caption import render as render_caption, FONTS
 
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 REF_NAME = [r"^ref[_\-]", r"creator-preview", r"reference"]
@@ -72,6 +75,41 @@ def shot_sheet(A, out_png):
     cv2.imwrite(out_png, np.vstack(rows))
 
 
+def frame_grid(path, out_png, tiles=28, height=220, cols=10):
+    """Numbered frames spread over the whole video (every k-th frame), for matching gestures by eye."""
+    n = int(round(info(path)["duration"] * 30)) or 1
+    k = max(1, round(n / tiles))
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", "select='not(mod(n\\,%d))',scale=-2:%d" % (k, height),
+                        "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True)
+    w = int(round(info(path)["width"] * height / info(path)["height"] / 2) * 2)
+    fr = np.frombuffer(r.stdout, np.uint8)[:len(r.stdout) // (w * height * 3) * w * height * 3].reshape(-1, height, w, 3).copy()
+    for i, f in enumerate(fr):
+        cv2.putText(f, str(i * k), (5, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 0, 0), 4, cv2.LINE_AA)
+        cv2.putText(f, str(i * k), (5, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 255), 2, cv2.LINE_AA)
+    if not len(fr): return
+    pad = -len(fr) % cols
+    fr = np.concatenate([fr, np.zeros((pad, height, w, 3), np.uint8)]) if pad else fr
+    cv2.imwrite(out_png, np.vstack([np.hstack(fr[i:i + cols]) for i in range(0, len(fr), cols)]))
+
+
+def font_sheet(c, out_png, width=900):
+    """The caption's reference crop above the same text drawn in its best-matching bundled fonts."""
+    st = c["style"]; rows = [(Image.open(c["crop"]).convert("RGB"), "reference")]
+    for _, name in st.get("font_candidates", [])[:4]:
+        spec = next((f for f in FONTS if f["name"] == name), None)
+        if not spec: continue
+        png = out_png + ".tmp.png"; render_caption(c["text"], st, 1, png, font=spec)
+        im = Image.open(png); os.remove(png)
+        bg = Image.new("RGBA", im.size, (128, 128, 128, 255)); bg.alpha_composite(im); rows.append((bg.convert("RGB"), name))
+    out = []
+    for im, label in rows:
+        im = np.array(im.resize((width, max(1, int(im.height * width / im.width)))))[..., ::-1].copy()
+        bar = np.zeros((26, width, 3), np.uint8)
+        cv2.putText(bar, label, (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 1, cv2.LINE_AA)
+        out += [bar, im]
+    cv2.imwrite(out_png, np.vstack(out))
+
+
 def main(job):
     job = os.path.abspath(job); work = os.path.join(job, ".work")
     os.makedirs(os.path.join(work, "sheets"), exist_ok=True)
@@ -101,6 +139,11 @@ def main(job):
         A = analyze(ref["path"], work)
     J["reference_stamp"] = stamp
     shot_sheet(A, os.path.join(work, "sheets", "ref_shots.png"))
+    # numbered frame grids (reference + each take) are made in the background while takes are matched
+    grids = {"ref_frames.png": ref["path"], **{"take%d_frames.png" % i: r["path"] for i, r in enumerate(raws)}}
+    bg = ThreadPoolExecutor(len(grids)); pend = [bg.submit(frame_grid, p, os.path.join(work, "sheets", n)) for n, p in grids.items()]
+    for c in A["captions"]:
+        font_sheet(c, os.path.join(work, "captions", os.path.basename(c["crop"]).replace(".png", "_fonts.png")))
 
     # fill options for each shot (trim / hold / retime / pad / timeline trim), with reasons
     cands = {s["id"]: align.run(work, s["id"], [r["path"] for r in raws]) if raws else dict(candidates=[], notes=[], strategy="no raw takes")
@@ -133,6 +176,8 @@ def main(job):
                    "no raw take" if not top else "the take can only fill it weakly (%s), so it is probably an insert" % top.get("reason", ""))
             plan["notes"].append("%s (%s): AUTO reference - %s" % (s["id"], s.get("kind", "video"), why))
         plan["segments"].append(seg)
+    for f_ in pend: f_.result()
+    bg.shutdown()
     json.dump(plan, open(os.path.join(work, "plan.draft.json"), "w"), indent=2)
     json.dump(J, open(os.path.join(work, "job.json"), "w"), indent=2)
 
@@ -156,6 +201,8 @@ def main(job):
         print("%s  %r  frames %d-%d  OCR conf %.0f  %s%s  font: %s" % (c["id"], c["text"], c["start_frame"], c["end_frame"], c["ocr_conf"],
               "boxed" if st.get("plate") else "plain text", ", outline" if st.get("outline") else "", st.get("font", {}).get("name", "default")))
         print("      crop: %s   other readings: %s" % (os.path.relpath(c["crop"], job), c.get("ocr_readings")))
+    print("\nframe grids (numbered): %s" % ", ".join(".work/sheets/" + n for n in grids))
+    print("caption font sheets: .work/captions/caption_NN_fonts.png")
     print("\ndraft plan (renderable as is): .work/plan.draft.json")
     for n in plan["notes"]: print("  " + n)
 

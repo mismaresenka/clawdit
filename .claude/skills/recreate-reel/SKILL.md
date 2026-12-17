@@ -34,6 +34,12 @@ Run every command from the project root, using `python` or `python3`, whichever 
    so a later job can close it.
 
 ## Steps
+Be fast (user's rule: deliver as quickly as possible at the same quality). Use what prepare already
+made instead of building your own: `.work/sheets/ref_frames.png` and `take<N>_frames.png` (numbered
+frames over the whole video, for matching gestures), `ref_shots.png`, the candidate sheets, and
+`.work/captions/caption_NN_fonts.png` (the crop above its best font matches). Run independent steps
+together (prepare every job of a batch in one go; read several sheets at once). Never skip a check.
+
 Folders stay tidy (user's rule): the deliverable and its `_review.mp4` land in `output/` (one folder
 for every job; render and verify put them there), and everything else stays in the job's hidden
 `.work/`. Put your own scratch files (frame grids, crops) in `.work/` or the session scratchpad, never

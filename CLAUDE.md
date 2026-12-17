@@ -29,5 +29,9 @@ protocol (tests must pass, changes committed, `LEARNINGS.md` updated) and carry 
   and what would make it exact.
 - After every output, report the new problems met and how each was solved (or approximated), and
   any decision worth revisiting. Say plainly when you were stuck and what would unblock you.
+- Speed is a main goal: deliver as fast as possible at the same quality. Prefer shortcuts that keep
+  the result identical (parallel work, reuse, skipping repeated work) and make the pipeline produce what
+  you would otherwise build by hand (grids, comparison sheets). Note in the report anything that was
+  slow and how it could be faster; never trade a check or the output's quality for speed.
 - Keep the knowledge cumulative: every new problem, solution, alternative and open gap goes into
   `LEARNINGS.md`, so later jobs start from what earlier ones learned.

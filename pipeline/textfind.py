@@ -8,6 +8,10 @@ Two kinds of proposals, each read with Tesseract:
 import os, re, shutil
 import cv2, numpy as np, pytesseract
 
+# One thread per Tesseract call: frames are read in parallel instead (analyze_ref), and Tesseract's own
+# threading only adds overhead on caption-sized images.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+
 # Find Tesseract even when it isn't on PATH (the Windows installer doesn't add it by default).
 _TESS = [os.environ.get("TESSERACT_CMD", ""),
          r"C:\Program Files\Tesseract-OCR\tesseract.exe", r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",

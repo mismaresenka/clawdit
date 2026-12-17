@@ -5,6 +5,8 @@ usage: python3 -I analyze_ref.py REF.mp4 OUT_DIR
 writes OUT_DIR/ref_analysis.json, OUT_DIR/ref_motion.npy, OUT_DIR/captions/*.png (crops + glyph masks)
 """
 import sys, os, json, re, subprocess, difflib
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from motion import probe, motion_curve
@@ -280,6 +282,11 @@ def analyze(path, out_dir):
 
     # ---- one pass: cuts, frame differences, OCR samples (frames with text kept, JPEG-compressed)
     prev_hist, prev_small, hdist, diffs, samples, kept = None, None, [0.0], [], [], {}
+    workers = os.cpu_count() or 4; pool = ThreadPoolExecutor(workers); pending = deque()
+    def collect():
+        fi, fut, jpg = pending.popleft(); hits = fut.result()
+        samples.append((fi, hits))
+        if hits: kept[fi] = jpg
     n = 0
     for f in read_frames(path):
         roi = f[cy:cy + ch, cx:cx + cw]
@@ -293,11 +300,12 @@ def analyze(path, out_dir):
         else:
             diffs.append(0.0)
         prev_hist, prev_small = hist, gs
-        if n % SAMPLE_EVERY == 0:
-            hits = find_text(f)
-            samples.append((n, hits))
-            if hits: kept[n] = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
+        if n % SAMPLE_EVERY == 0:   # OCR runs on all cores; results are collected in frame order
+            pending.append((n, pool.submit(find_text, f), cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 95])[1]))
+            while len(pending) > 3 * workers: collect()
         n += 1
+    while pending: collect()
+    pool.shutdown()
     nframes = n
     # a cut is a jump that stands out from the frames around it (flashing or fast-changing footage
     # changes on every frame and is not a cut)

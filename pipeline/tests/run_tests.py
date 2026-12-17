@@ -89,6 +89,8 @@ def case_still():
     check("still: draft holds a frame for the photo", segs[0].get("mode") == "hold", str(segs[0]))
     check("still: draft reuses the reference for the insert", segs[1].get("source") == "reference", str(segs[1]))
     check("still: stills sheet made", os.path.exists(os.path.join(d, ".work", "sheets", "shot00_stills.png")))
+    check("still: numbered frame grids and caption font sheets made", all(os.path.exists(os.path.join(d, ".work", *p_)) for p_ in
+          [("sheets", "ref_frames.png"), ("sheets", "take0_frames.png"), ("captions", "caption_00_fonts.png")]))
     render_verify("case_still", P, "draft")
     curly = dict(P, captions=[dict(P["captions"][0], text="Soon I\u2019ll finally\nwear a white dress")] + P["captions"][1:])
     render_verify("case_still", curly, "curly")
