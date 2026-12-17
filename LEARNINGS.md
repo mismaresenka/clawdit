@@ -253,3 +253,12 @@ shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup
   reference's). verify pads a short output so it reports instead of crashing.
 - **clean.py keeps only plan.json**, so the brief now also lives in plan.json ("studio").
 - Don't run two test suites at once: each clears tests/_work/output at start.
+
+## Studio upload, multi-file request (2026-12-17, puppy request)
+- "Archive file" acts on the open (selected) file and asks on the page, not in a browser dialog:
+  "Archive 1 selected file?" with a prefilled reason, then "Confirm archive" / "Cancel". The first run
+  clicked only "Archive file", so nothing was archived; push saw the count unchanged and stopped before
+  uploading (as designed). Now it checks the prompt says 1 file, then confirms.
+- After "Choose edit file" the site processes the video first ("Working...", "Selected file - not saved")
+  before "Submit for review" appears: 30 s was too short for a 17 s video. push now waits up to 15 min.
+- Reruns: push skips archiving when only one file is left, and skips jobs already submitted.

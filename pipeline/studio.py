@@ -47,10 +47,14 @@ def active_files(text):
 def archive_extra(pg, keep, extra):
     """Studio rule: a request with several files leaves the Editing list only when one file is left, and
     uploading to each file duplicates the cut. So archive the others first (undo: Editing > Archived)."""
+    if extra and active_files(open_file(pg, keep)) == 1: return     # already done (a rerun)
     for did in extra:
         n = active_files(open_file(pg, did))
-        pg.once("dialog", lambda d: d.accept())
-        pg.get_by_role("button", name="Archive file", exact=True).click(); pg.wait_for_timeout(2500)
+        # "Archive file" acts on the open (selected) file and asks on the page: "Archive 1 selected file?"
+        # with a prefilled reason, then "Confirm archive" / "Cancel"
+        pg.get_by_role("button", name="Archive file", exact=True).click()
+        if "Archive 1 selected file?" not in pg.inner_text("body"): sys.exit("archiving %s: confirmation for 1 file not shown, stopped" % did)
+        pg.get_by_role("button", name="Confirm archive", exact=True).click(); pg.wait_for_timeout(3000)
         left = active_files(open_file(pg, keep))
         if n is None or left != n - 1: sys.exit("archiving %s: active files %s -> %s, check Editing > Archived" % (did, n, left))
         print("   archived extra file %s (%d left)" % (did, left))
@@ -79,7 +83,8 @@ def push(pg, job):
         pg.get_by_role("button", name="Choose edit file").click()
     fc.value.set_files(video)
     pg.screenshot(path=os.path.join(work, "upload_before.png"))
-    pg.get_by_role("button", name="Submit for review").click()
+    # the site processes the chosen file first ("Working..."); longer videos take a while
+    pg.get_by_role("button", name="Submit for review").click(timeout=900_000)
     pg.get_by_text("Working…").wait_for(state="detached", timeout=900_000)
     pg.wait_for_load_state("networkidle"); pg.screenshot(path=os.path.join(work, "upload_after.png"))
     if title in editing_titles(pg): sys.exit("%s: submitted, but %r is still waiting for a cut: check upload_after.png" % (job, title))
