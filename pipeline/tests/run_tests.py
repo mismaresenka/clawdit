@@ -108,6 +108,22 @@ def case_still():
     other = os.path.join(WORK, "case_other", ".work")
     taken = render.output_path(named, json.load(open(os.path.join(w, "ref_analysis.json"), encoding="utf-8")), other)
     check("still: a name another job took gets the job's name", os.path.basename(taken) == name + " (case_other).mp4", ascii(taken))
+    # clean.py: refuses an unverified job, then keeps only plan.json, and the job can still be redone under its name
+    shutil.copy(p, os.path.join(w, "plan.json"))
+    vj = os.path.join(w, name + "_verify.json"); good = open(vj, encoding="utf-8").read()
+    json.dump([dict(check="x", ok=False, detail="")], open(vj, "w"))
+    code, out = sh(os.path.join(PIPE, "clean.py"), d)
+    check("clean: refuses a job whose verify failed", code == 1 and os.path.exists(os.path.join(w, "ref_analysis.json")), out[-200:])
+    open(vj, "w", encoding="utf-8").write(good)
+    code, out = sh(os.path.join(PIPE, "clean.py"), d)
+    media = sorted(f for f in os.listdir(d) if not f.startswith("."))
+    check("clean: .work keeps only plan.json, media untouched", code == 0 and os.listdir(w) == ["plan.json"]
+          and media == sorted(os.listdir(os.path.join(FIX, "case_still"))), str(os.listdir(w)) + out[-200:])
+    code, out = sh(os.path.join(PIPE, "prepare.py"), d)
+    code2, out2 = sh(os.path.join(PIPE, "render.py"), os.path.join(w, "plan.json")) if not code else (code, out)
+    got = sorted(f for f in os.listdir(OUTPUT) if f.startswith("Soon"))
+    check("clean: redo after cleaning re-renders under the same name", code == 0 and code2 == 0
+          and got == [name + ".mp4", name + "_review.mp4"], ascii(got) + (out + out2)[-300:] * bool(code or code2))
 
 
 def case_short():
@@ -212,6 +228,8 @@ def main():
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))
+    if not bad and not want:   # all passed: drop the test results (kept on failure, to look at)
+        shutil.rmtree(os.path.dirname(WORK), ignore_errors=True)
     sys.exit(1 if bad else 0)
 
 

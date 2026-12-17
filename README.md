@@ -23,7 +23,8 @@ Download references and raw clips into `inbox/` without renaming them, then tell
 after its caption texts, e.g. `Soon I’ll finally wear a white dress - The white dress.mp4`; set
 `output.path` in the plan to choose a name) and `<captions>_review.mp4` (reference and output side
 by side), and nothing else. Working files (plans, sheets, JSON) stay out of sight in each job's
-hidden `.work/` folder; a job can be redone or tweaked only while its `.work/` exists. The report lists every decision it
+hidden `.work/` folder, and once a job is delivered only its `plan.json` (a few KB, every decision)
+is kept there, so the job can still be redone or tweaked. The report lists every decision it
 made and how to change it.
 
 ## What it handles
@@ -57,7 +58,8 @@ python pipeline/sort_inbox.py [--apply]          # group the inbox into jobs
 python pipeline/prepare.py jobs/<job>            # analyze, choose fills, write .work/plan.draft.json
 python pipeline/render.py jobs/<job>/.work/plan.json
 python pipeline/verify.py jobs/<job>/.work/plan.json
-python pipeline/tests/run_tests.py               # regression suite
+python pipeline/clean.py jobs/<job>              # after delivery: keep only .work/plan.json
+python pipeline/tests/run_tests.py               # regression suite (deletes its results when all pass)
 ```
 
 Fonts: SIL Open Font License (`pipeline/fonts/licenses/`). Face model: OpenCV YuNet, MIT

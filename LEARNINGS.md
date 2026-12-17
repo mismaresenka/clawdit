@@ -127,3 +127,7 @@ files in a hidden `jobs/<job>/.work/`; the inbox preview is `inbox/.groups.png/.
 name already taken in `output/` by another job gets ` (<job>)` added, so jobs never overwrite each other.
 *(render.output_path/sidecar, verify, prepare, sort_inbox; tests "only the video and review in output/",
 "a name another job took")*
+Cleaning (user's rule): the last step of every job is `pipeline/clean.py jobs/<job>`, which keeps only
+`.work/plan.json` and pins its `output.path` to the delivered video, so a redo (prepare, edit plan, render)
+overwrites that video rather than adding a "(job)" copy. The test suite deletes `pipeline/tests/_work/`
+when everything passes. *(clean.py; tests "clean: ...")*

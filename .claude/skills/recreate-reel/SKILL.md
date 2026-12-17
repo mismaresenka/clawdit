@@ -69,6 +69,10 @@ next to the user's media or videos.
    human look. Mention pipeline changes you made, and put any questions for the user last.
 9. **Learn.** If anything was new, add it to `LEARNINGS.md`: the situation, what you did, and
    whether the pipeline changed.
+10. **Clean** (always, last): `python pipeline/clean.py jobs/<name>`. It deletes everything in the
+   job's `.work/` except `plan.json` (user's rule) and refuses if verify hasn't passed. To change a
+   cleaned job later, run `prepare.py` again (rebuilds analysis and sheets), edit the kept
+   `.work/plan.json`, then render and verify; it re-renders under the same name.
 
 ## Playbook
 | Situation | Do this |
