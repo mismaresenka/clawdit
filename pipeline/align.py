@@ -43,7 +43,7 @@ def take_range(work, path, fps):
     else:
         fh, fy = fr.face_track(path)
         os.makedirs(os.path.dirname(cache), exist_ok=True); np.savez(cache, h=fh, y=fy)
-    return fr.usable_range(fh, fy, fps)
+    return fr.usable_range(fh, fy, fps, subj=raw_motion(work, path)[0])
 
 
 def score_windows(ref, raw, cam, fps):

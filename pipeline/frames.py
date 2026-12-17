@@ -149,12 +149,36 @@ def face_track(path, width=360):
     return np.array(fh), np.array(fy)
 
 
-def usable_range(fh, fy, fps, level=1.04, margin_s=0.15):
+def stop_burst(subj, fps, head=0, margin_s=0.15):
+    """End of the performance when the take finishes with her reaching for the phone to stop it: a burst
+    of movement in the last 3 s far above the take's own level (5x its median and 2x its 90th percentile;
+    measured 8.7-12.4x on a take shot on a stand, at most 1.7x on handheld takes). Returns the frame where
+    the movement first rises above the take's 90th percentile, minus a margin, or None."""
+    N = len(subj); k = max(1, int(fps // 2))
+    sm = np.convolve(subj, np.ones(k) / k, "same"); p90 = np.percentile(subj, 90)
+    high = max(5 * np.median(subj), 2 * p90)
+    i = next((i for i in range(max(head, N - 3 * int(fps)), N - 4) if (sm[i:i + 5] > high).all()), None)
+    if i is None: return None
+    while i > head and sm[i - 1] > p90: i -= 1
+    return max(head, i - int(round(margin_s * fps)))
+
+
+def usable_range(fh, fy, fps, level=1.04, margin_s=0.15, subj=None):
     """[start, end) of a take without its behind-the-scenes edges, from the face track.
     Head: until the face has stayed fully inside the frame for 0.5 s (she has left the phone after
     pressing record). Tail: from the last frame where the face is still at its performing size, before
     it grows or leaves the frame for good (walking up to the phone to stop it), minus a small margin.
+    With the take's subject motion (subj), the tail also ends before a final burst of movement toward
+    the phone (stop_burst), which the face alone misses when her face stays put.
     Returns (0, N, None) when too few faces are found to tell."""
+    head, end, why = _face_range(fh, fy, fps, level, margin_s)
+    b = stop_burst(subj, fps, head, margin_s) if subj is not None and len(subj) == len(fh) else None
+    if b is not None and b < end:
+        return head, b, "; ".join(x for x in (why, "reaches for the phone to stop it from frame %d" % b) if x)
+    return head, end, why
+
+
+def _face_range(fh, fy, fps, level, margin_s):
     N = len(fh); ok = ~np.isnan(fh)
     inside = ok & (np.nan_to_num(fy) > 0.01) & (np.nan_to_num(fy + fh) < 0.99)
     if inside.sum() < 0.3 * N: return 0, N, None

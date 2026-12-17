@@ -235,6 +235,13 @@ def case_setup():
     check("setup: a take with no setup keeps every frame", (lo, hi) == (0, N), "%d-%d" % (lo, hi))
     lo, hi, why = fr.usable_range(np.full(N, np.nan), np.full(N, np.nan), 30)
     check("setup: no faces -> no restriction", (lo, hi) == (0, N), "%d-%d" % (lo, hi))
+    # take on a stand that ends with her reaching for the phone (motion measured on a real take)
+    quiet = np.full(N, 0.12); quiet[60:70] = 0.5; quiet[160:172] = 1.3; quiet[172:] = 0.3
+    lo, hi, why = fr.usable_range(np.full(N, 0.3), np.full(N, 0.1), 30, subj=quiet)
+    check("setup: reaching for the phone at the end is cut", 150 <= hi <= 160, "%d-%d %s" % (lo, hi, why))
+    hand = 0.6 + 0.3 * np.sin(np.arange(N) / 7.0); hand[170:] = 1.1   # handheld take, livelier ending
+    lo, hi, why = fr.usable_range(np.full(N, 0.3), np.full(N, 0.1), 30, subj=hand)
+    check("setup: a handheld take's lively ending is kept", hi == N, "%d-%d %s" % (lo, hi, why))
 
 
 def case_inbox():

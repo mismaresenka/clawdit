@@ -195,3 +195,13 @@ makes the numbered frame grids (`sheets/ref_frames.png`, `take<N>_frames.png`, i
 takes are matched) and caption font sheets (`captions/caption_NN_fonts.png`) that every job needed by
 hand. Cold prepare for a 12 s reel: ~2 min -> 23 s; render 5 s; verify 8 s. Next candidates if needed:
 take matching (11 s: face track, motion, candidate sheets) could run per take in parallel.
+
+## Stop attempt at the end of a take on a stand (job 2026-12-17_1416_2149cb, user feedback, pipeline change)
+The user saw her reach for the phone to stop the recording at the end of the delivered video. The take
+was shot on a stand: her face stays the same size and in frame, so the face rule (grows or leaves)
+missed it, and the plan used take frames up to 399 while she flipped the phone at the lens from 349.
+Rule now (frames.stop_burst): in the last 3 s, a burst of subject motion above 5x the take's median and
+2x its 90th percentile ends the usable range where the motion first rose, minus 0.15 s. Measured: 8.7-12.4x
+on this take, at most 1.7x on the two handheld takes (unchanged). When the clean part is shorter than the
+shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup check uses the same range.
+*(frames.stop_burst, usable_range(subj=), align.take_range; tests setup)*
