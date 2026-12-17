@@ -131,3 +131,24 @@ Cleaning (user's rule): the last step of every job is `pipeline/clean.py jobs/<j
 `.work/plan.json` and pins its `output.path` to the delivered video, so a redo (prepare, edit plan, render)
 overwrites that video rather than adding a "(job)" copy. The test suite deletes `pipeline/tests/_work/`
 when everything passes. *(clean.py; tests "clean: ...")*
+
+## Flash transition into a meme (2026-12-17, job 2026-12-17_1415_852450)
+The reference fades her into white over frames 90-95, holds white, and the meme (game footage) comes
+out of the white. Reusing the reference for the whole shot would have shown the reference girl inside
+the fade. New plan features: `"split": {"shot01": [96]}` cuts a reference shot into shot01a/shot01b, and
+a segment's `"fade_out": {"frames": N, "color": [r,g,b]}` ramps its last N frames toward the colour, so
+shot01a = her take fading to white and shot01b = the reference flash. verify expects the faded frames
+and counts a jump inside a planned fade as planned. The same reference repeats every third frame
+(frame-rate conversion); those zero differences made a quick head move look like a cut, so the cut rule
+now ignores repeated frames. OCR split the 4-line caption into 3 pieces (one marked boxed): rebuilt as
+one caption with the measured line boxes. *(render plan_shots/fade_factors, verify, analyze_ref.find_cuts
+ANALYSIS_VERSION 8; tests case_trim/flash, "cuts: ...")*
+
+## Emoji sequences (2026-12-17, job 2026-12-17_1416_2149cb)
+The caption ends in 🤦‍♀️ (woman facepalming). Without a shaping engine it drew the generic grey 🤦 and
+a gap. Multi-part emoji (ZWJ sequences, skin tones, flags) are now looked up in Apple Color Emoji by glyph
+name with fontTools (u1F926.0.W, u1F44D.3, u1F3F3_u1F308, flag pairs) and drawn in one emoji's cell; other
+emoji fonts (Segoe, Noto) still draw the parts separately. The 3-line caption was split by OCR (first line
+misread and missing for 36 frames): rebuilt as one block. Take window chosen by gestures (finger at lip,
+hand at collar for her shoulder sniff), not the top-scored candidate. *(caption._clusters/_emoji_glyph,
+requirements fonttools; test "emoji: ZWJ ...")*
