@@ -11,7 +11,7 @@ from motion import probe, motion_curve
 from textfind import find_text
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 7      # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 8      # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 CUT_SOFT_HIST = 0.15      # a cut between shots with the same colours: some colour change ...
@@ -237,6 +237,20 @@ def group_blocks(lines, W):
     return blocks
 
 
+def find_cuts(hdist, diffs):
+    """[(frame, histogram distance)] of the hard cuts, from per-frame colour distances and mean grey differences."""
+    hd, dd = np.array(hdist, float), np.array(diffs, float); cuts = []
+    for i in range(1, len(hd)):
+        nb = np.concatenate([hd[max(1, i - 5):i], hd[i + 1:i + 6]])
+        nd = np.concatenate([dd[max(1, i - 5):i], dd[i + 1:i + 6]])
+        nd = nd[nd > 0.5]   # repeated frames (frame-rate conversion) are not stillness: they would make any movement stand out
+        hard = hd[i] > CUT_THRESHOLD and (not len(nb) or hd[i] > 2.5 * np.median(nb) + 0.05)
+        # same colours on both sides (one room, two takes): the picture jump must dwarf its neighbours' motion
+        soft = hd[i] > CUT_SOFT_HIST and dd[i] > CUT_SOFT_DIFF and (not len(nd) or dd[i] > 3 * np.median(nd))
+        if (hard or soft) and (not cuts or i - cuts[-1][0] > 3): cuts.append((i, round(float(hd[i]), 3)))
+    return cuts
+
+
 def analyze(path, out_dir):
     os.makedirs(os.path.join(out_dir, "captions"), exist_ok=True)
     p = probe(path); fps = p["fps"]
@@ -266,15 +280,7 @@ def analyze(path, out_dir):
     nframes = n
     # a cut is a jump that stands out from the frames around it (flashing or fast-changing footage
     # changes on every frame and is not a cut)
-    hd, dd = np.array(hdist), np.array(diffs); cuts = []
-    for i in range(1, len(hd)):
-        nb = np.concatenate([hd[max(1, i - 5):i], hd[i + 1:i + 6]])
-        nd = np.concatenate([dd[max(1, i - 5):i], dd[i + 1:i + 6]])
-        hard = hd[i] > CUT_THRESHOLD and (not len(nb) or hd[i] > 2.5 * np.median(nb) + 0.05)
-        # same colours on both sides (one room, two takes): the picture jump must dwarf its neighbours' motion
-        soft = hd[i] > CUT_SOFT_HIST and dd[i] > CUT_SOFT_DIFF and (not len(nd) or dd[i] > 3 * np.median(nd))
-        if hard or soft:
-            if not cuts or i - cuts[-1][0] > 3: cuts.append((i, round(float(hd[i]), 3)))
+    cuts = find_cuts(hdist, diffs)
     frame = lambda i: cv2.imdecode(kept[i], cv2.IMREAD_COLOR)
     bounds = sorted(set([0, nframes] + [c for c, _ in cuts]))
 

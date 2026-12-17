@@ -65,6 +65,10 @@ def case_trim():
     check("trim: font is condensed", c and "Condensed" in c[0]["style"]["font"]["name"], c and c[0]["style"]["font"]["name"])
     check("trim: draft uses trim", P["segments"][0].get("mode") == "trim", str(P["segments"]))
     render_verify("case_trim", P, "draft")
+    # split the shot: the take fades to white over its last 6 frames, then the reference takes over
+    flash = dict(P, split={"shot00": [60]}, segments=[dict(P["segments"][0], shot="shot00a", fade_out=dict(frames=6, color=[255, 255, 255])),
+                                                       dict(shot="shot00b", source="reference")])
+    render_verify("case_trim", flash, "flash")
 
 
 def case_still():
@@ -189,6 +193,13 @@ def case_samepal():
     A = analyze_ref.analyze(os.path.join(FIX, "extra", "ref_samepal.mp4"), out)
     check("samepal: cut between shots with the same colours found", [s["start_frame"] for s in A["shots"]] == [0, 45],
           str([(s["start_frame"], s["end_frame"]) for s in A["shots"]]))
+    # measured on real references: a quick head move in footage with every third frame repeated is not a cut;
+    # a jump to another framing of the same room is
+    moves = analyze_ref.find_cuts([0, .03, .035, .104, .085, .02, .157, .124, .004, .113, .079, .004],
+                                  [0, .4, .4, 10.6, 11.6, 0, 24.6, 21.1, 0, 10.7, 5.0, 0])
+    check("cuts: movement among repeated frames is not a cut", moves == [], str(moves))
+    jump = analyze_ref.find_cuts([0] + [.07] * 6 + [.321] + [.07] * 6, [0] + [9] * 6 + [36.85] + [8] * 6)
+    check("cuts: same-colour framing jump is a cut", [c for c, _ in jump] == [7], str(jump))
 
 
 def case_setup():

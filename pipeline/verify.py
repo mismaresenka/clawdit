@@ -12,7 +12,7 @@ import sys, os, json, subprocess
 import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from motion import probe, frames
-from render import output_path, sidecar
+from render import output_path, sidecar, fade_factors
 from align import take_range
 
 
@@ -78,10 +78,18 @@ def main(plan_path):
         x, y, bw, bh = c["box"]
         mask[max(0, int(y / H * h) - 1):int((y + bh) / H * h) + 2, max(0, int(x / W * w) - 1):int((x + bw) / W * w) + 2] = False
 
+    def faded(seg, X):   # what the source frames X become after the segment's fade_out
+        f = np.array(fade_factors(seg, len(X)), np.float32)[:, None, None]
+        if not f.any(): return X
+        r_, g_, b_ = seg["fade_out"].get("color", [255, 255, 255])
+        return X * (1 - f) + (0.299 * r_ + 0.587 * g_ + 0.114 * b_) * f
+
     boundaries, cache, ref_match = [], {}, set()   # ref_match: output frames identical to their reference frame
+    fading = set()   # output frames inside a planned fade_out: a jump there is the plan's own change
     for seg in R["segments"]:
         pos, n, mode = seg["pos"], seg["n"], seg["mode"]
         boundaries.append(pos)
+        fading.update(pos + i for i, f in enumerate(fade_factors(seg, n)) if f)
         if mode == "reference":                    # reference frames, placed exactly as render.py did
             px, py, fw, fh = seg.get("place", [0, 0, W, H])
             key = ("reference", px, py, fw, fh)
@@ -96,7 +104,7 @@ def main(plan_path):
             for off in range(-3, 4):
                 idx = np.arange(n) + a + off
                 if idx.min() < 0 or idx.max() >= len(S): continue
-                errs[off] = float(np.abs(O[pos:pos + n] - S[idx])[:, mask].mean())
+                errs[off] = float(np.abs(O[pos:pos + n] - faded(seg, S[idx]))[:, mask].mean())
             if 0 in errs:
                 fe = np.abs(O[pos:pos + n] - S[np.arange(n) + a])[:, mask].mean(axis=1)   # grey frames: per-frame error
                 ref_match.update(pos + int(i) for i in np.where(fe < 8)[0])
@@ -132,7 +140,7 @@ def main(plan_path):
             for name, fn in maps.items():
                 idx = fn(off)
                 if idx.min() < 0 or idx.max() >= len(S): continue
-                e_ = float(np.abs(O[pos:pos + n] - S[idx])[:, mask].mean())
+                e_ = float(np.abs(O[pos:pos + n] - faded(seg, S[idx]))[:, mask].mean())
                 if off not in errs or e_ < errs[off][0]: errs[off] = (e_, name)
         best = min(errs, key=lambda o: errs[o][0])
         fmt = lambda o: "%.2f" % errs[o][0] if o in errs else "n/a"
@@ -155,7 +163,7 @@ def main(plan_path):
             jumps.append(i)
     # a jump between two frames that both match the reference is the reference's own picture change
     own = [j for j in jumps if j not in boundaries and j in ref_match and j - 1 in ref_match]
-    unplanned = [j for j in jumps if j not in boundaries and j not in own]
+    unplanned = [j for j in jumps if j not in boundaries and j not in own and j not in fading]
     check("no unplanned cuts", not unplanned, "cuts at %s, planned %s%s" % (jumps, boundaries[1:],
           ", %s inside reference footage that matches frame for frame" % own if own else ""))
 

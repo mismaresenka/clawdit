@@ -12,8 +12,13 @@ Segment modes (a segment fills one reference shot):
   retime  source_in_frame..source_out_frame (exclusive): stretched or squeezed to fill the shot
           (slow motion when the take is shorter); optional "interpolate": "blend"
   source "reference": reuse the reference's own frames (meme / insert shots)
+Any segment: "fade_out": {"frames": N, "color": [r, g, b]} (default white) - its last N frames ramp
+toward the colour (1/(N+1) ... N/(N+1)); the next segment carries the full colour, e.g. a white flash
+taken from the reference.
 Plan-level "timeline": {"trim_start": N, "trim_end": M} drops N frames from the start / M from the
 end of the reference (video and audio together).
+Plan-level "split": {"shot02": [96]} cuts a reference shot at extra frames into shot02a, shot02b, ...
+(each needs its own segment), e.g. to take the fade-out from the take and the flash from the reference.
 
 usage: python3 -I render.py PLAN.json
 writes the video into output/ (next to jobs/, shared by every job), and into the plan's folder (the
@@ -62,9 +67,27 @@ def font_spec(f):
     return named or dict(path=f)
 
 
+def plan_shots(plan, A):
+    """The reference shots, with any plan-level "split" applied (shot02 -> shot02a, shot02b, ...)."""
+    out = []
+    for s in A["shots"]:
+        at = sorted(f for f in plan.get("split", {}).get(s["id"], []) if s["start_frame"] < f < s["end_frame"])
+        if not at: out.append(s); continue
+        for j, (a, b) in enumerate(zip([s["start_frame"]] + at, at + [s["end_frame"]])):
+            out.append(dict(s, id=s["id"] + "abcdefghij"[j], start_frame=a, end_frame=b, frames=b - a))
+    return out
+
+
+def fade_factors(seg, n):
+    """Per output frame of a segment, how far it is faded toward fade_out's colour (0 = not at all)."""
+    f = [0.0] * n; N = int(seg.get("fade_out", {}).get("frames", 0))
+    for k in range(N): f[n - N + k] = (k + 1) / (N + 1)
+    return f
+
+
 def effective_segments(plan, A):
     """Segments as rendered: output position, length, mode and source frames, after timeline trims."""
-    shots = {s["id"]: s for s in A["shots"]}
+    shots = {s["id"]: s for s in plan_shots(plan, A)}
     tl = plan.get("timeline", {}); t0 = int(tl.get("trim_start", 0)); t1 = A["frames"] - int(tl.get("trim_end", 0))
     out, pos = [], 0
     for seg in plan["segments"]:
@@ -72,6 +95,8 @@ def effective_segments(plan, A):
         a, b = max(shot["start_frame"], t0), min(shot["end_frame"], t1)
         if b <= a: continue
         n = b - a
+        if not 0 <= int(seg.get("fade_out", {}).get("frames", 0)) < n:
+            sys.exit("%s: fade_out frames must be fewer than the shot's %d frames" % (seg["shot"], n))
         src = seg.get("source", "reference")
         mode = "reference" if src == "reference" else seg.get("mode", "trim")
         e = dict(seg, shot_frames=[a, b], pos=pos, n=n, mode=mode, ref_offset=a - shot["start_frame"])
@@ -177,6 +202,9 @@ def main(plan_path):
             f.append("scale=%d:%d:flags=lanczos" % (fw, fh))
             f.append("pad=%d:%d:%d:%d:black" % (W, H, px, py))
             seg["place"] = [px, py, fw, fh]
+        if seg.get("fade_out"):
+            N = int(seg["fade_out"]["frames"]); r_, g_, b_ = seg["fade_out"].get("color", [255, 255, 255])
+            f.append("fade=t=out:start_frame=%d:nb_frames=%d:color=0x%02x%02x%02x" % (n - N - 1, N + 1, r_, g_, b_))
         f += ["setsar=1", "format=yuv420p"]
         chains.append("[%d:v]%s[s%d]" % (k, ",".join(f), i)); labels.append("[s%d]" % i)
     chains.append("%sconcat=n=%d:v=1:a=0[base]" % ("".join(labels), len(labels)))
