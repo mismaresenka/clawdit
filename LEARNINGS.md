@@ -74,6 +74,10 @@ Format: **situation**: what was done. *(pipeline change, if any)*
   emoji font (Segoe UI Emoji on Windows; `CAPTION_EMOJI_FONT` overrides) and dropped when there is
   none (symbols like ° © ™ stay in the caption font). Segoe's designs and colours differ from Apple's (its 🗣 is grey, not blue), and Segoe draws
   larger than the reference's emoji. ZWJ sequences draw as separate emoji. *(caption._runs/emoji_font)*
+- **On macOS, emoji silently vanished from captions** (verify still passed): Apple Color Emoji is a
+  bitmap font that loads only at 20–160 px, and caption sizes almost never hit one. The emoji font
+  now loads at its largest size and each emoji is scaled to the caption's size (same for Noto, 109 px).
+  *(caption.emoji_font/_draw_line; test case_letterbox "emoji font loads at any caption size")*
 - **Verify flagged a cut inside an insert copied from the reference (dark, fast footage near the
   threshold)**: a jump between two output frames that both match their reference frames is the
   reference's own change and no longer counts as unplanned. *(verify unplanned cuts)*

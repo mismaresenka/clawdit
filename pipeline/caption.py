@@ -71,27 +71,39 @@ def _runs(text):
 
 
 def emoji_font(size):
+    """The emoji font for `size`; .scale is how much to scale what it draws (1 for scalable fonts)."""
     for p in EMOJI_FONTS:
         if p and os.path.exists(p):
-            try: return ImageFont.truetype(p, size)
-            except OSError: pass   # shortcut: bitmap emoji fonts (Apple, Noto) load only at fixed sizes; scale a fixed-size render to support them
+            for s in (size, 160, 109):   # bitmap emoji fonts load only at their strike sizes (Apple tops out at 160, Noto is 109)
+                try: ef = ImageFont.truetype(p, s)
+                except OSError: continue
+                ef.scale = size / s
+                return ef
     return None
 
 
 def _line_width(text, f, ef):
     """Advance width of a line with emoji; emoji are dropped when there is no emoji font (never tofu)."""
-    return sum((ef if e else f).getlength(r) for e, r in _runs(text) if ef or not e)
+    return sum(ef.getlength(r) * ef.scale if e else f.getlength(r) for e, r in _runs(text) if ef or not e)
 
 
-def _draw_line(draw, pos, text, f, ef, fill, kw, emoji=True):
+def _draw_line(img, pos, text, f, ef, fill, kw, emoji=True):
+    draw = ImageDraw.Draw(img)
     if not any(_is_emoji(c) for c in text):
         return draw.text(pos, text, fill=fill, **kw)
     x = pos[0]
     for e, r in _runs(text):
         if e and ef is None: continue
         if e:
-            if emoji: draw.text((x, pos[1]), r, font=ef, anchor="ls", embedded_color=True)
-            x += ef.getlength(r)
+            if emoji:   # drawn at the font's own size, then scaled to the caption's
+                l, t, rr, b = ef.getbbox(r, anchor="ls")
+                g = Image.new("RGBA", (rr - l, b - t), (0, 0, 0, 0))
+                ImageDraw.Draw(g).text((-l, -t), r, font=ef, anchor="ls", embedded_color=True)
+                g = g.resize((max(1, round(g.width * ef.scale)), max(1, round(g.height * ef.scale))), Image.LANCZOS)
+                over = Image.new("RGBA", img.size, (0, 0, 0, 0))
+                over.paste(g, (round(x + l * ef.scale), round(pos[1] + t * ef.scale)))   # paste clips at the edges
+                img.alpha_composite(over)
+            x += ef.getlength(r) * ef.scale
         else: draw.text((x, pos[1]), r, fill=fill, **kw); x += f.getlength(r)
 
 
@@ -201,7 +213,7 @@ def render(text, ref_style, scale, out_png, font=None, supersample=4):
             (a, b), (c, e) = to_px(pb[0], pb[1]), to_px(pb[0] + pb[2], pb[1] + pb[3])
             d.rounded_rectangle([a, b, c - 1, e - 1], radius=int(rad), fill=col)
 
-    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(layer)
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     shadow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0)) if shadow else None
     fill = tuple(ref_style["text_color"]) + (255,)
     ef = emoji_font(f.size)
@@ -224,8 +236,8 @@ def render(text, ref_style, scale, out_png, font=None, supersample=4):
             kw.update(stroke_width=sw, stroke_fill=tuple(outline["color"]) + (255,))
         if shadow_layer is not None:
             o = shadow["offset"] * s
-            _draw_line(ImageDraw.Draw(shadow_layer), (pos[0] + o, pos[1] + o), t, f, ef, (0, 0, 0, int(255 * shadow.get("opacity", 0.45))), kw, emoji=False)
-        _draw_line(d, pos, t, f, ef, fill, kw)
+            _draw_line(shadow_layer, (pos[0] + o, pos[1] + o), t, f, ef, (0, 0, 0, int(255 * shadow.get("opacity", 0.45))), kw, emoji=False)
+        _draw_line(layer, pos, t, f, ef, fill, kw)
     if shadow_layer is not None:
         img = Image.alpha_composite(img, shadow_layer.filter(ImageFilter.GaussianBlur(max(1, s))))
     img = Image.alpha_composite(img, layer)

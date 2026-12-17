@@ -129,7 +129,7 @@ def case_letterbox():
     cap = max(c, key=lambda x: x["end_frame"] - x["start_frame"])
     style = dict(cap["style"], text_color=[255, 255, 255]); style.pop("lines", None)   # one line, white: isolates the emoji
     plan = dict(P, segments=[P["segments"][0]] + [dict(shot=s["id"], source="reference") for s in A["shots"][1:]],
-                captions=[dict(id=cap["id"], text="\U0001F384 " + cap["text"], style=style)])
+                captions=[dict(id=cap["id"], text="\U0001F384 " + cap["text"].replace("\n", " "), style=style)])
     render_verify("case_letterbox", plan, "emoji")
     png = os.path.join(d, "work", "caption_png", "cap00.png")
     import numpy as np
@@ -139,6 +139,7 @@ def case_letterbox():
         a = np.array(Image.open(png).convert("RGBA")).astype(int)
         sat = ((a[..., :3].max(-1) - a[..., :3].min(-1)) > 80) & (a[..., 3] > 200)
         check("letterbox: emoji drawn in colour", sat.sum() > 30, "%d saturated pixels" % sat.sum())
+        check("letterbox: emoji font loads at any caption size", all(emoji_font(n) for n in (37, 137, 333)))
     else:
         check("letterbox: caption with emoji rendered (no emoji font: emoji dropped)", os.path.exists(png), png)
 
