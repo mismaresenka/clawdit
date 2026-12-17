@@ -10,6 +10,8 @@
               text on paper; one outlined caption runs across both         -> plain caption, not boxed
   extra/ref_band  a white header band with black text over the whole clip     -> kept as a plate
   extra/ref_samepal  two shots of one picture, reframed: colours barely change -> still a cut at frame 45
+  extra/ref_stack  4-line white caption, dark outline, over a near-black "shirt" reaching the right
+              edge (the old analysis split it and boxed 2 lines)             -> one white block, not boxed
 
 usage: python3 -I make_fixtures.py OUT_DIR
 """
@@ -113,6 +115,12 @@ def main(out):
     ff("-loop", "1", "-r", "30", "-t", "3", "-i", os.path.join(tmp, "photo_big.png"), "-filter_complex",
        "[0:v]split[a][b];[a]crop=720:1280:x='60+t*30':y=100,trim=0:1.5[s1];[b]crop=720:1280:x='330-t*30':y=260,trim=1.5:3,"
        "setpts=PTS-STARTPTS[s2];[s1][s2]concat=n=2:v=1:a=0,format=yuv420p", "-c:v", "libx264", os.path.join(d, "ref_samepal.mp4"))
+    # ---- extra/ref_stack: white outlined 3-line caption over a moving scene with a dark shirt-like region
+    caption_png(os.path.join(tmp, "cap_stack.png"), ["When he asks me if it's pink", "but I pull my pants down and",
+                "it's literally the gaping", "dragon:"], "Inter Bold", 34, outline=2, y=0.5)
+    ff("-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=3", "-i", os.path.join(tmp, "cap_stack.png"), "-filter_complex",
+       "[0:v]drawbox=x=170:y=560:w=550:h=720:color=0x18120f:t=fill[b];[b][1:v]overlay=0:0,format=yuv420p",
+       "-c:v", "libx264", os.path.join(d, "ref_stack.mp4"))
     print("fixtures in", out)
 
 

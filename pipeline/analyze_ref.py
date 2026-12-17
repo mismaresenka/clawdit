@@ -11,7 +11,7 @@ from motion import probe, motion_curve
 from textfind import find_text
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 8      # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 9      # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 CUT_SOFT_HIST = 0.15      # a cut between shots with the same colours: some colour change ...
@@ -99,6 +99,13 @@ def plate_probe(img, bbox):
     return [int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
 
 
+def ring_of(a, b, r=2):
+    """Share of the r-pixel ring around mask a that is mask b. Letters are ringed by their outline;
+    the outline's own ring is half letters, half background (so lower), even over a dark background."""
+    rg = cv2.dilate(a.astype(np.uint8), np.ones((2 * r + 1, 2 * r + 1), np.uint8)).astype(bool) & ~a
+    return float(b[rg].mean()) if rg.sum() > 20 else 0.0
+
+
 def line_from_event(path, e, frame, nframes, bounds, W):
     """Text, timing and style of one caption line (one OCR event)."""
     hits = e["hits"]
@@ -127,8 +134,13 @@ def line_from_event(path, e, frame, nframes, bounds, W):
             plate_col = np.median(ref_frame[y:y + h, x:x + w][sel], axis=0)
             close = np.linalg.norm(ref_frame[py:py + phh, px:px + pw].astype(int) - plate_col.astype(int), axis=2) < 40
             rows = np.where(close.mean(1) > 0.5)[0]; cols = np.where(close.mean(0) > 0.5)[0]
-    if len(rows) and len(cols):     # no plate-coloured band around the text: treat it as plain text
+    if len(rows) and len(cols):
         bx, by, bw_, bh = px + cols[0], py + rows[0], cols[-1] - cols[0] + 1, rows[-1] - rows[0] + 1
+        # a caption plate hugs its text; a dark shirt or wall behind the text reaches far beyond it.
+        # Full-width bands (meme headers) are plates however tall they are.
+        if bw_ < 0.95 * W and max(x - bx, bx + bw_ - x - w, y - by, by + bh - y - h) > 1.2 * h:
+            rows = cols = np.zeros(0, int)
+    if len(rows) and len(cols):     # no plate-coloured band around the text: treat it as plain text
         box = close[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
         prof = [(j, int(np.argmax(box[j]))) for j in range(min(bh // 2, 60)) if box[j].any()]
         bestr, radius = 1e9, 0
@@ -144,6 +156,13 @@ def line_from_event(path, e, frame, nframes, bounds, W):
         crop = ref_frame[y:y + h, x:x + w]
         colour = best["source"] if best["source"] in ("white", "black") else (
             "white" if colour_mask(crop, "white").mean() >= colour_mask(crop, "black").mean() else "black")
+        # outlined text: the text colour is the one ringed by the other (a thick dark outline over a dark
+        # background can outvote white letters; measured 0.60-0.70 vs 0.39-0.59 on real references)
+        wm, bm = colour_mask(crop, "white"), colour_mask(crop, "black")
+        rw, rb = ring_of(wm, bm), ring_of(bm, wm)
+        if max(rw, rb) > 0.4:
+            if abs(rw - rb) > 0.05: colour = "white" if rw > rb else "black"
+            else: colour = "white" if wm.mean() < bm.mean() else "black"   # outline matches the background: letters are the minority
         st.update(plate=False, text_color=[255, 255, 255] if colour == "white" else [0, 0, 0])
         pad = max(6, h // 2); region = [max(0, x - pad), max(0, y - pad), w + 2 * pad, h + 2 * pad]
 
@@ -226,7 +245,9 @@ def group_blocks(lines, W):
         host = None
         for b in blocks:
             last = b[-1]; lx, ly, lw, lh = last["style"]["glyph_bbox"]
-            if (abs(last["start"] - l["start"]) <= SNAP_FRAMES and abs(last["end"] - l["end"]) <= SNAP_FRAMES
+            # on screen together: most of the shorter line's time overlaps (OCR can miss a line's first frames)
+            together = min(last["end"], l["end"]) - max(last["start"], l["start"]) >= 0.7 * min(last["end"] - last["start"], l["end"] - l["start"])
+            if (together and abs(last["start"] - l["start"]) <= 2 * GAP_FRAMES and abs(last["end"] - l["end"]) <= 2 * GAP_FRAMES
                     and last["style"]["plate"] == l["style"]["plate"]
                     and np.abs(np.array(last["style"]["text_color"]) - np.array(l["style"]["text_color"])).max() < 60
                     and 0 <= gy - (ly + lh) < 0.9 * max(lh, gh) + 4

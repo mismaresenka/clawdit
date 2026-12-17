@@ -208,6 +208,20 @@ def case_samepal():
     check("cuts: same-colour framing jump is a cut", [c for c, _ in jump] == [7], str(jump))
 
 
+def case_stack():
+    sys.path.insert(0, PIPE); import analyze_ref
+    out = os.path.join(WORK, "stack"); shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
+    A = analyze_ref.analyze(os.path.join(FIX, "extra", "ref_stack.mp4"), out)
+    c = A["captions"]; st = c[0]["style"] if c else {}
+    check("stack: outlined 4-line caption over a dark shirt is one white block, not boxed", len(c) == 1 and len(st["lines"]) == 4
+          and st["text_color"] == [255, 255, 255] and not st["plate"] and max(st.get("outline", {}).get("color", [255])) < 80,
+          str([(x["text"], x["start_frame"], x["end_frame"], x["style"]["plate"], x["style"]["text_color"], x["style"].get("outline")) for x in c]))
+    # OCR missed the top line's first second: still one block (measured on a real reference)
+    L = lambda y, s, e: dict(start=s, end=e, style=dict(glyph_bbox=[100, y, 500, 41], plate=False, text_color=[255, 255, 255]))
+    blocks = analyze_ref.group_blocks([L(660, 36, 366), L(719, 0, 366), L(774, 0, 366)], 720)
+    check("stack: a line missed for its first frames stays in the block", len(blocks) == 1, str([len(b) for b in blocks]))
+
+
 def case_setup():
     sys.path.insert(0, PIPE); import numpy as np, frames as fr
     N = 180; fh = np.full(N, 0.10); fy = np.full(N, 0.3)
@@ -237,11 +251,11 @@ def case_inbox():
 
 def main():
     want = sys.argv[1:]
-    if not os.path.exists(os.path.join(FIX, "extra", "ref_samepal.mp4")):
+    if not os.path.exists(os.path.join(FIX, "extra", "ref_stack.mp4")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     shutil.rmtree(OUTPUT, ignore_errors=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("setup", case_setup), ("inbox", case_inbox)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("setup", case_setup), ("inbox", case_inbox)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

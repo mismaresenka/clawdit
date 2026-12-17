@@ -9,11 +9,9 @@ Format: **situation**: what was done. *(pipeline change, if any)*
 What the pipeline still can't do on its own, and the current workaround. Update after every job:
 add new gaps, delete closed ones. A gap seen in two or more jobs is next in line for a pipeline fix.
 
-- **OCR breaks multi-line captions apart** (3 of 3 jobs, 2026-12-17): lines read as separate captions,
-  a line missed for the first frames, the dark outline winning the text-colour vote, a plain caption
-  marked boxed. Workaround: rebuild one caption in the plan from the crops (`lines` with each line's
-  `glyph_bbox`, white + outline). Fix idea: merge lines that overlap in time and stack vertically with
-  the same style into one block, and prefer the inner colour when an outline is detected.
+- **OCR garbles the first line of outlined captions** ("When hea isk S me}", "He asked] tter shower ples"):
+  the block, colour and timing are right now, the text isn't. Workaround: read the crop and set `text`
+  (step 4 does this anyway). Fix idea: OCR the clean white-letter mask when an outline is detected.
 - **Draft calls a performed shot an "insert"** when its take frames were already given to another shot
   (2 of 3 jobs). Workaround: choose windows by gesture from the frame grids. Fix idea: assign windows
   to all performed shots together, in order, instead of first come first served.
@@ -177,3 +175,15 @@ emoji fonts (Segoe, Noto) still draw the parts separately. The 3-line caption wa
 misread and missing for 36 frames): rebuilt as one block. Take window chosen by gestures (finger at lip,
 hand at collar for her shoulder sniff), not the top-scored candidate. *(caption._clusters/_emoji_glyph,
 requirements fonttools; test "emoji: ZWJ ...")*
+
+## Caption splitting fixed (2026-12-17, pipeline change)
+All three references of 2026-12-17 had their multi-line caption split into pieces. Three causes:
+1. A thick dark outline over a dark background outvoted the white letters, so lines came out "black".
+   The text colour is now the one ringed by the other (2-px ring: 0.60-0.70 around the letters vs
+   0.39-0.59 around the outline on real frames); when the outline matches the background exactly
+   and the rings tie, the letters are the minority colour.
+2. A dark shirt behind a line passed as a caption plate. A plate must hug its text (no side more than
+   1.2 line-heights beyond it), unless it spans the full width (meme header bands).
+3. Lines grouped only if they started and ended within 6 frames; a line OCR missed for its first
+   second fell out. Lines now group when most of the shorter one's time overlaps.
+*(analyze_ref.ring_of, line_from_event, group_blocks, ANALYSIS_VERSION 9; tests stack)*
