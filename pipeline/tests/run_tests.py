@@ -167,6 +167,12 @@ def case_letterbox():
         sat = ((a[..., :3].max(-1) - a[..., :3].min(-1)) > 80) & (a[..., 3] > 200)
         check("letterbox: emoji drawn in colour", sat.sum() > 30, "%d saturated pixels" % sat.sum())
         check("letterbox: emoji font loads at any caption size", all(emoji_font(n) for n in (37, 137, 333)))
+        import caption
+        ef = emoji_font(120); seqs = ["\U0001F926\u200d\u2640\ufe0f", "\U0001F44D\U0001F3FD", "\U0001F1EB\U0001F1F7"]
+        if caption._emoji_glyph(ef.path, "\U0001F926\u200d\u2640") is not None or "Apple" in ef.path:
+            one = caption._line_width("\U0001F600", ef, ef)   # joined sequences: one emoji wide, their own glyph
+            check("emoji: ZWJ, skin tone and flag sequences draw as one emoji", all(caption._emoji_glyph(ef.path, "".join(c for c in q if c != "\ufe0f")) is not None
+                  and abs(caption._line_width(q, ef, ef) - one) < 1 for q in seqs), str([caption._line_width(q, ef, ef) for q in seqs]) + " vs %.0f" % one)
     else:
         check("letterbox: caption with emoji rendered (no emoji font: emoji dropped)", os.path.exists(png), png)
     from caption import render as render_caption

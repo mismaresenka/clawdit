@@ -5,7 +5,7 @@ shapes best match the reference's glyph masks (stroke weight, width and letterfo
 render(): draws a caption block - one or more lines, optional plate(s), outline and shadow - to a
 transparent PNG at output scale, with every line placed and sized as in the reference.
 """
-import os, unicodedata
+import os, io, unicodedata
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -60,7 +60,7 @@ def _is_emoji(ch):
 
 def _runs(text):
     """(is_emoji, text) runs. Variation selectors are dropped: without a shaping engine Pillow gives
-    them a full advance. shortcut: ZWJ sequences draw as their separate emoji; needs libraqm to join."""
+    them a full advance. Multi-part emoji in a run are joined by _emoji_glyph."""
     out = []
     for ch in text:
         if "\ufe00" <= ch <= "\ufe0f": continue
@@ -82,9 +82,57 @@ def emoji_font(size):
     return None
 
 
+def _clusters(run):
+    """An emoji run split into what shows as one emoji each: a base with its skin tone, keycap and
+    ZWJ-joined parts, or two regional indicators (a flag)."""
+    flag = lambda c: "\U0001F1E6" <= c <= "\U0001F1FF"
+    out = []
+    for ch in run:
+        if out and (ch in "\u200d\u20e3" or "\U0001F3FB" <= ch <= "\U0001F3FF" or out[-1].endswith("\u200d")
+                    or (flag(ch) and len(out[-1]) == 1 and flag(out[-1]))):
+            out[-1] += ch
+        else: out.append(ch)
+    return out
+
+
+_SBIX, _GLYPHS = {}, {}
+CELL = "\U0001F600"   # a joined emoji takes a plain emoji's cell (its first part alone may draw nothing, e.g. half a flag)
+
+
+def _emoji_glyph(path, cluster):
+    """A multi-part emoji (ZWJ sequence like 🤦‍♀️, skin tone, flag) as Apple's emoji font draws it, looked
+    up by its glyph name (u1F926.0.W, u1F44D.3, u1F3F3_u1F308) because Pillow can't shape the sequence.
+    None when that isn't possible (single emoji, no fontTools, another emoji font, unknown sequence)."""
+    if len(cluster) < 2: return None
+    if (path, cluster) in _GLYPHS: return _GLYPHS[path, cluster]
+    if path not in _SBIX:
+        try:
+            from fontTools.ttLib import TTFont
+            tt = TTFont(path, fontNumber=0, lazy=True)
+            _SBIX[path] = (tt, set(tt.getGlyphOrder()), max(tt["sbix"].strikes))
+        except Exception: _SBIX[path] = None
+    img = None
+    if _SBIX[path]:
+        tt, names, strike = _SBIX[path]
+        tone = next((ord(c) - 0x1F3FA for c in cluster if "\U0001F3FB" <= c <= "\U0001F3FF"), 0)
+        cps = [ord(c) for c in cluster if c != "\u200d" and not "\U0001F3FB" <= c <= "\U0001F3FF"]
+        j = lambda cs: "_".join("u%04X" % c for c in cs)
+        cand = ["%s.%d.%s" % (j(cps[:-1]), tone, "W" if cps[-1] == 0x2640 else "M")] if len(cps) > 1 and cps[-1] in (0x2640, 0x2642) else []
+        cand += ["%s.%d" % (j(cps), tone), j(cps)]
+        name = next((n for n in cand if n in names), None)
+        g = tt["sbix"].strikes[strike].glyphs.get(name) if name else None
+        if g is not None and g.graphicType == "png ": img = Image.open(io.BytesIO(g.imageData)).convert("RGBA")
+    _GLYPHS[path, cluster] = img
+    return img
+
+
+def _emoji_advance(ef, cluster):
+    return ef.getlength(CELL if _emoji_glyph(ef.path, cluster) is not None else cluster) * ef.scale
+
+
 def _line_width(text, f, ef):
     """Advance width of a line with emoji; emoji are dropped when there is no emoji font (never tofu)."""
-    return sum(ef.getlength(r) * ef.scale if e else f.getlength(r) for e, r in _runs(text) if ef or not e)
+    return sum(sum(_emoji_advance(ef, c) for c in _clusters(r)) if e else f.getlength(r) for e, r in _runs(text) if ef or not e)
 
 
 def _draw_line(img, pos, text, f, ef, fill, kw, emoji=True):
@@ -95,15 +143,19 @@ def _draw_line(img, pos, text, f, ef, fill, kw, emoji=True):
     for e, r in _runs(text):
         if e and ef is None: continue
         if e:
-            if emoji:   # drawn at the font's own size, then scaled to the caption's
-                l, t, rr, b = ef.getbbox(r, anchor="ls")
-                g = Image.new("RGBA", (rr - l, b - t), (0, 0, 0, 0))
-                ImageDraw.Draw(g).text((-l, -t), r, font=ef, anchor="ls", embedded_color=True)
-                g = g.resize((max(1, round(g.width * ef.scale)), max(1, round(g.height * ef.scale))), Image.LANCZOS)
-                over = Image.new("RGBA", img.size, (0, 0, 0, 0))
-                over.paste(g, (round(x + l * ef.scale), round(pos[1] + t * ef.scale)))   # paste clips at the edges
-                img.alpha_composite(over)
-            x += ef.getlength(r) * ef.scale
+            for c in _clusters(r):
+                if emoji:   # drawn at the font's own size, then scaled to the caption's
+                    joined = _emoji_glyph(ef.path, c)
+                    l, t, rr, b = ef.getbbox(CELL if joined is not None else c, anchor="ls")
+                    if joined is not None: g = joined.resize((rr - l, b - t), Image.LANCZOS)   # the joined glyph in a plain emoji's box
+                    else:
+                        g = Image.new("RGBA", (rr - l, b - t), (0, 0, 0, 0))
+                        ImageDraw.Draw(g).text((-l, -t), c, font=ef, anchor="ls", embedded_color=True)
+                    g = g.resize((max(1, round(g.width * ef.scale)), max(1, round(g.height * ef.scale))), Image.LANCZOS)
+                    over = Image.new("RGBA", img.size, (0, 0, 0, 0))
+                    over.paste(g, (round(x + l * ef.scale), round(pos[1] + t * ef.scale)))   # paste clips at the edges
+                    img.alpha_composite(over)
+                x += _emoji_advance(ef, c)
         else: draw.text((x, pos[1]), r, fill=fill, **kw); x += f.getlength(r)
 
 
