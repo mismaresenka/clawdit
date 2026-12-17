@@ -222,6 +222,14 @@ def case_stack():
     L = lambda y, s, e: dict(start=s, end=e, style=dict(glyph_bbox=[100, y, 500, 41], plate=False, text_color=[255, 255, 255]))
     blocks = analyze_ref.group_blocks([L(660, 36, 366), L(719, 0, 366), L(774, 0, 366)], 720)
     check("stack: a line missed for its first frames stays in the block", len(blocks) == 1, str([len(b) for b in blocks]))
+    # outlined caption over changing footage (real job 6bbeed): rows read in other colours and re-read later
+    T = lambda t, y, w, s, e, col: dict(text=t, start=s, end=e, style=dict(glyph_bbox=[100, y, w, 40], plate=False, text_color=col))
+    rows = [T("when I walk in on him", 600, 478, 0, 191, [255] * 3), T("Chgatine), lout its", 650, 373, 0, 64, [0] * 3),
+            T("with a guy", 700, 231, 0, 64, [255] * 3), T("cheating,", 650, 190, 99, 191, [255] * 3), T("with a guy", 700, 231, 99, 191, [255] * 3)]
+    blocks = analyze_ref.group_blocks(rows, 720, ["when I walk in on him cheating, but it's with a guy"])
+    check("stack: with the brief, one block of 3 rows over the whole time", len(blocks) == 1 and len(blocks[0]) == 3
+          and all((l["start"], l["end"]) == (0, 191) for l in blocks[0]) and blocks[0][1]["style"]["glyph_bbox"][2] == 373,
+          str([[(l["text"], l["start"], l["end"]) for l in b] for b in blocks]))
 
 
 def case_setup():
@@ -244,6 +252,24 @@ def case_setup():
     check("setup: a handheld take's lively ending is kept", hi == N, "%d-%d %s" % (lo, hi, why))
 
 
+def case_brief():
+    sys.path.insert(0, PIPE); import studio, prepare as pr
+    t = ('[Text Overlay]\nExact English audience copy: "Part 1: "I asked the universe "what door should I open?"" in the middle.\n'
+         'Part 2: "UNIVERSE ANSWER" in big letters."\nShow from the opening.\n\n[How to Shoot]\nVertical')
+    check("brief: multi-part captions with inner quotes", studio.brief_captions(t) == ['I asked the universe "what door should I open?"', "UNIVERSE ANSWER"],
+          str(studio.brief_captions(t)))
+    t = '[Text Overlay]\nExact English audience copy: "He asked for pics :(((" and an emoji in the middle. Keep it."\nShow'
+    check("brief: single caption ends before where it goes", studio.brief_captions(t) == ["He asked for pics :((("], str(studio.brief_captions(t)))
+    # measured line widths and matched fonts of real references (2026-12-17 jobs 6bbeed, 96f68e, 0a45d6)
+    for text, widths, font, want in [
+            ("when I walk in on him cheating, but it's with a guy", [478, 373, 231], "Inter SemiBold", "when I walk in on him\ncheating, but it's\nwith a guy"),
+            ('I asked the universe "what door should I open to become rich?"', [573, 534], "Open Sans Bold", 'I asked the universe "what door\nshould I open to become rich?"'),
+            ("When he introduces you to his family and u realize u chose the wrong brother", [366, 400, 337, 264], "Young Serif",
+             "When he introduces\nyou to his family and u\nrealize u chose the\nwrong brother")]:
+        w = pr.wrap_like(text, widths, next(f for f in pr.FONTS if f["name"] == font))
+        check("brief: line breaks follow the reference's measured widths (%s)" % font, w == want, repr(w))
+
+
 def case_inbox():
     d = os.path.join(WORK, "case_inbox"); shutil.rmtree(d, ignore_errors=True)
     inbox, jobs = os.path.join(d, "inbox"), os.path.join(d, "jobs"); os.makedirs(inbox); os.makedirs(jobs)
@@ -264,7 +290,7 @@ def main():
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     shutil.rmtree(OUTPUT, ignore_errors=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("setup", case_setup), ("inbox", case_inbox)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

@@ -13,7 +13,7 @@ from motion import probe, motion_curve
 from textfind import find_text
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 9      # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 10     # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 CUT_SOFT_HIST = 0.15      # a cut between shots with the same colours: some colour change ...
@@ -238,9 +238,23 @@ def line_from_event(path, e, frame, nframes, bounds, W):
                 start=int(s), end=int(t), style=st, gmask=gmask, colour=colour, frame=best["frame"])
 
 
-def group_blocks(lines, W):
-    """Lines shown together, stacked and aligned, in the same style -> one caption block."""
+def covered(a, b):
+    """Share of normalised text a found, in order, inside normalised text b."""
+    return sum(m.size for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()) / len(a) if a else 0.0
+
+
+def brief_of(text, keys):
+    """Index of the brief caption this OCR text is part of, or None."""
+    k = norm(text); sc = [covered(k, b) for b in keys]
+    return int(np.argmax(sc)) if sc and len(k) >= 4 and max(sc) >= 0.6 else None
+
+
+def group_blocks(lines, W, texts=()):
+    """Lines shown together, stacked and aligned, in the same style -> one caption block. With the brief's
+    exact caption texts, lines that are parts of one brief caption, on screen at the same time and stacked,
+    are one block even when OCR read their style or timing differently (outline over changing footage)."""
     lines = sorted(lines, key=lambda l: l["style"]["glyph_bbox"][1])
+    keys = [norm(t) for t in texts]; part = {id(l): brief_of(l["text"], keys) if keys else None for l in lines}
     blocks = []
     for l in lines:
         gx, gy, gw, gh = l["style"]["glyph_bbox"]
@@ -255,9 +269,30 @@ def group_blocks(lines, W):
                     and 0 <= gy - (ly + lh) < 0.9 * max(lh, gh) + 4
                     and (min(lx + lw, gx + gw) > max(lx, gx) or abs((lx + lw / 2) - (gx + gw / 2)) < 0.15 * W)):
                 host = b; break
+        if not host and part[id(l)] is not None:
+            for b in blocks:           # within the block's rows or just below them (re-readings of a row merge in dedupe_rows)
+                top = min(x["style"]["glyph_bbox"][1] for x in b); bot = max(x["style"]["glyph_bbox"][1] + x["style"]["glyph_bbox"][3] for x in b)
+                if (all(part[id(x)] == part[id(l)] for x in b) and any(min(x["end"], l["end"]) > max(x["start"], l["start"]) for x in b)
+                        and top - 0.5 * gh <= gy < bot + 1.5 * gh + 4):
+                    host = b; break
         if host: host.append(l)
         else: blocks.append([l])
-    return blocks
+    return [dedupe_rows(b) for b in blocks]
+
+
+def dedupe_rows(blk):
+    """One line per row: OCR can read a row twice (split in time, or only part of it); keep the widest
+    reading (the most complete text, which sets the row's size) and stretch its time over both."""
+    out = []
+    for l in blk:
+        y, h = l["style"]["glyph_bbox"][1], l["style"]["glyph_bbox"][3]
+        o = next((o for o in out if min(y + h, o["style"]["glyph_bbox"][1] + o["style"]["glyph_bbox"][3]) - max(y, o["style"]["glyph_bbox"][1])
+                  > 0.5 * min(h, o["style"]["glyph_bbox"][3])), None)
+        if o is None: out.append(l); continue
+        s, e = min(o["start"], l["start"]), max(o["end"], l["end"])
+        if (l["style"]["glyph_bbox"][2], l["end"] - l["start"]) > (o["style"]["glyph_bbox"][2], o["end"] - o["start"]): out[out.index(o)] = o = l
+        o["start"], o["end"] = s, e
+    return out
 
 
 def find_cuts(hdist, diffs):
@@ -274,7 +309,8 @@ def find_cuts(hdist, diffs):
     return cuts
 
 
-def analyze(path, out_dir):
+def analyze(path, out_dir, texts=()):
+    """texts: the exact caption texts when known (studio brief); they guide how OCR lines are grouped."""
     os.makedirs(os.path.join(out_dir, "captions"), exist_ok=True)
     p = probe(path); fps = p["fps"]
     content = letterbox(path, p)
@@ -347,7 +383,7 @@ def analyze(path, out_dir):
 
     # ---- lines -> caption blocks (multi-line captions), font matched over all lines of a block
     captions = []
-    for i, blk in enumerate(group_blocks(lines, p["width"])):
+    for i, blk in enumerate(group_blocks(lines, p["width"], texts)):
         st0 = blk[0]["style"]
         xs = [l["style"]["glyph_bbox"] for l in blk]
         ux0 = min(b[0] for b in xs); uy0 = min(b[1] for b in xs)

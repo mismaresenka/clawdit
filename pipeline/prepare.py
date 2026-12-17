@@ -75,6 +75,44 @@ def shot_sheet(A, out_png):
     cv2.imwrite(out_png, np.vstack(rows))
 
 
+def wrap_like(text, widths, font=None):
+    """The brief's exact text broken into as many lines as the reference shows: the split whose line
+    widths, measured in the caption's font, are most in proportion to the reference's measured line
+    widths (these hold even when OCR garbled or dropped words)."""
+    import itertools
+    from caption import load_font, _line_width, emoji_font
+    words = text.split(); n = len(widths)
+    if n < 2 or len(words) < n: return text
+    f = load_font(font, 100) if font else None; ef = emoji_font(100)
+    width = lambda t: _line_width(t, f, ef) if f else len(t)
+    want = np.array(widths, float) / max(widths); best = None
+    for cuts in itertools.combinations(range(1, len(words)), n - 1):
+        lines = [" ".join(words[a:b]) for a, b in zip((0,) + cuts, cuts + (len(words),))]
+        w = np.array([width(l) for l in lines], float); err = np.abs(w / w.max() - want).sum()
+        if best is None or err < best[0]: best = (err, lines)
+    return "\n".join(best[1])
+
+
+def brief_texts(plan, A, sorted_from, notes):
+    """Caption texts from the studio brief (exact copy) instead of OCR, when it lists one text per caption."""
+    want = sorted_from.get("captions") or []
+    if not want: return
+    from analyze_ref import brief_of, norm
+    keys = [norm(t) for t in want]; keep, got = [], set()
+    for c in sorted(A["captions"], key=lambda c: c["start_frame"]):
+        i = brief_of(c["text"], keys)
+        if i is None:
+            notes.append("captions: %s %r (frames %d-%d) is not in the brief: left out (text burned into an insert, or OCR noise), CHECK"
+                         % (c["id"], c["text"], c["start_frame"], c["end_frame"])); continue
+        keep.append(dict(id=c["id"], text=wrap_like(want[i], [l["glyph_bbox"][2] for l in c["style"]["lines"]], c["style"].get("font")))); got.add(i)
+    plan["captions"] = keep
+    for i in sorted(set(range(len(want))) - got):
+        notes.append("captions: brief caption %r was not found on screen by OCR: add it by hand, CHECK" % want[i])
+    notes.append("captions: AUTO text from the studio brief (exact copy), line breaks as OCR saw them")
+    if "emoji" in sorted_from.get("brief", "").lower():
+        notes.append("captions: the brief mentions an emoji, which it gives only in words: add it from the crop, CHECK")
+
+
 def frame_grid(path, out_png, tiles=28, height=220, cols=10):
     """Numbered frames spread over the whole video (every k-th frame), for matching gestures by eye."""
     n = int(round(info(path)["duration"] * 30)) or 1
@@ -136,7 +174,8 @@ def main(job):
     if old.get("reference_stamp") == stamp and os.path.exists(os.path.join(work, "ref_analysis.json")):
         A = json.load(open(os.path.join(work, "ref_analysis.json"), encoding="utf-8"))
     else:
-        A = analyze(ref["path"], work)
+        sf_ = os.path.join(work, "sorted_from_inbox.json")
+        A = analyze(ref["path"], work, (json.load(open(sf_, encoding="utf-8")).get("captions") or []) if os.path.exists(sf_) else [])
     J["reference_stamp"] = stamp
     shot_sheet(A, os.path.join(work, "sheets", "ref_shots.png"))
     # numbered frame grids (reference + each take) are made in the background while takes are matched
@@ -154,6 +193,8 @@ def main(job):
     plan = dict(analysis="ref_analysis.json",
                 output=dict(width=1080, height=1920, crf=18, preset="veryfast"),
                 segments=[], captions=[dict(id=c["id"]) for c in A["captions"]], notes=[])
+    sf = os.path.join(work, "sorted_from_inbox.json")
+    brief_texts(plan, A, json.load(open(sf, encoding="utf-8")) if os.path.exists(sf) else {}, plan["notes"])
     used = {}                                  # raw take -> frame ranges already given to earlier shots
     span = lambda c_: (c_["source_in_frame"], c_.get("source_out_frame", c_["source_in_frame"] + (1 if c_["mode"] == "hold" else
                        s["frames"] - c_.get("pad_end", 0) - c_.get("pad_start", 0) - c_.get("timeline_trim_start", 0))))

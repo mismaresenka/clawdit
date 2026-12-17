@@ -1,13 +1,17 @@
 """Upload finished videos to the studio site as the cut for their request.
 
-    python pipeline/studio.py push jobs/<name> [...]
+    python pipeline/studio.py pull                      # download every assigned request into inbox/, as jobs
+    python pipeline/studio.py push jobs/<name> [...]    # upload approved videos
+
+pull writes the pairing it knows (reference + every raw clip of a request) to inbox/.groups.json with
+the brief; then `sort_inbox.py --apply` makes the jobs as usual.
 
 Only for videos the user has approved (user's rule: they watch output/ first). A job's request is the
 raw take's file name (d_<id>.mov is deliverable d_<id>). Uses the signed-in browser profile at
 ~/.cache/clawdit-playwright-profile; screenshots of each upload go in the job's .work/.
 shortcut: no login command (sign-in needs the emailed code); sign in once by hand when it expires.
 """
-import sys, os, re, glob, json, time
+import sys, os, re, glob, json, time, datetime, urllib.request, urllib.parse
 from playwright.sync_api import sync_playwright
 
 SITE = "https://studio.elevatedlife.management"
@@ -15,14 +19,41 @@ PROFILE = os.path.expanduser("~/.cache/clawdit-playwright-profile")
 
 
 def job_upload(job):
-    """(deliverable id, finished video path) of a job."""
-    raw = [os.path.basename(p) for p in glob.glob(os.path.join(job, "d_*"))]
-    ids = {re.match(r"(d_[0-9a-f]+)", r).group(1) for r in raw}
-    if len(ids) != 1: sys.exit("%s: expected raw takes of one request (d_<id>.*), found %s" % (job, raw))
-    work = os.path.join(job, ".work")
-    video = os.path.normpath(os.path.join(work, json.load(open(os.path.join(work, "plan.json")))["output"]["path"]))
+    """(deliverable to upload to, the job's other deliverables, finished video path). A request with several
+    raw clips has one deliverable per clip; the cut goes to the clip the plan uses most."""
+    work = os.path.join(job, ".work"); plan = json.load(open(os.path.join(work, "plan.json"), encoding="utf-8"))
+    ids = sorted({re.match(r"(d_[0-9a-f]+)", os.path.basename(p)).group(1) for p in glob.glob(os.path.join(job, "d_*"))})
+    if not ids: sys.exit("%s: no raw clip named d_<id>.* (not a studio request)" % job)
+    use = {i: sum(1 for g in plan["segments"] if i in g.get("source", "")) for i in ids}
+    keep = max(ids, key=lambda i: (use[i], -ids.index(i)))
+    video = os.path.normpath(os.path.join(work, plan["output"]["path"]))
     if not os.path.exists(video): sys.exit("%s: finished video missing: %s" % (job, video))
-    return ids.pop(), video
+    return keep, [i for i in ids if i != keep], video
+
+
+def open_file(pg, did):
+    """Open one file of a request; returns the page text. Checks the panel really shows that file."""
+    pg.goto("%s/pipeline?deliverable=%s" % (SITE, did), wait_until="networkidle"); pg.wait_for_timeout(1500)
+    if pg.locator("input[type=email]").count(): sys.exit("signed out: sign in once in the browser profile, then retry")
+    src = pg.get_by_role("link", name="Download original source").first.get_attribute("href") or ""
+    if did not in src: sys.exit("could not open file %s (panel shows %s)" % (did, re.sub(r"\?.*", "", src.rsplit("/", 1)[-1])))
+    return pg.inner_text("body")
+
+
+def active_files(text):
+    m = re.search(r" · (\d+) active files", text); return int(m.group(1)) if m else None
+
+
+def archive_extra(pg, keep, extra):
+    """Studio rule: a request with several files leaves the Editing list only when one file is left, and
+    uploading to each file duplicates the cut. So archive the others first (undo: Editing > Archived)."""
+    for did in extra:
+        n = active_files(open_file(pg, did))
+        pg.once("dialog", lambda d: d.accept())
+        pg.get_by_role("button", name="Archive file", exact=True).click(); pg.wait_for_timeout(2500)
+        left = active_files(open_file(pg, keep))
+        if n is None or left != n - 1: sys.exit("archiving %s: active files %s -> %s, check Editing > Archived" % (did, n, left))
+        print("   archived extra file %s (%d left)" % (did, left))
 
 
 def editing_titles(pg):
@@ -33,16 +64,17 @@ def editing_titles(pg):
 
 
 def push(pg, job):
-    did, video = job_upload(job); work = os.path.join(job, ".work"); plan_p = os.path.join(work, "plan.json")
+    did, extra, video = job_upload(job); work = os.path.join(job, ".work"); plan_p = os.path.join(work, "plan.json")
     plan = json.load(open(plan_p, encoding="utf-8"))
     if plan.get("submitted"): print("%s: SKIP, already submitted %s" % (job, plan["submitted"]["at"])); return
-    pg.goto("%s/pipeline?deliverable=%s" % (SITE, did), wait_until="networkidle"); pg.wait_for_timeout(1500)
+    open_file(pg, did)
     # the request page keeps showing "Choose edit file" after a cut is sent, so check the Editing list instead
     m = re.search(r"\n([^\n]+)\n[^\n]* · ELM-[A-Z0-9]+ · Due", pg.inner_text("body"))
     if not m: sys.exit("%s: request %s not found on the site" % (job, did))
     title = m.group(1).strip()
     if title not in editing_titles(pg): print("%s: SKIP, %r is no longer waiting for a cut" % (job, title)); return
-    pg.goto("%s/pipeline?deliverable=%s" % (SITE, did), wait_until="networkidle"); pg.wait_for_timeout(1500)
+    archive_extra(pg, did, extra)
+    if active_files(open_file(pg, did)) != 1: sys.exit("%s: more than one file still active, not uploading" % job)
     with pg.expect_file_chooser() as fc:
         pg.get_by_role("button", name="Choose edit file").click()
     fc.value.set_files(video)
@@ -56,11 +88,59 @@ def push(pg, job):
     print("%s: submitted %s as %r (now in review)" % (job, os.path.basename(video), title))
 
 
+def brief_captions(text):
+    """The exact caption copy from a request's brief, one string per caption in order. Briefs read
+    'Exact English audience copy: "<text>" in the middle ...', or 'Part 1: "<text>" in ...' per caption;
+    the text itself may hold quotes, so it ends at the last quote followed by where/when it goes."""
+    sec = text[text.find("[Text Overlay]"):]; sec = sec[:sec.find("\n[", 1)] if "\n[" in sec[1:] else sec
+    end = r'"(?=\s+(?:in|at|on|and|for|over|under|near)\b)'
+    parts = re.findall(r'Part \d+:\s*"(.*)' + end, sec)
+    if parts: return [t.strip() for t in parts]
+    m = re.search(r'audience copy:\s*"(.*)' + end, sec)
+    return [m.group(1).strip()] if m else []
+
+
+def pull(pg, inbox="inbox", jobs="jobs"):
+    have = {os.path.basename(p).split(".")[0] for p in glob.glob(os.path.join(jobs, "*", "d_*")) + glob.glob(os.path.join(inbox, "d_*"))}
+    groups, used = [], set()
+    for title in editing_titles(pg):
+        pg.goto(SITE + "/pipeline", wait_until="networkidle"); pg.wait_for_timeout(1500)
+        pg.get_by_role("button", name=re.compile(re.escape(title))).first.click(); pg.wait_for_timeout(2500)
+        files = pg.get_by_role("button", name=re.compile(r"^Open file \d+")).count()
+        text = pg.inner_text("body"); urls = {}
+        for k in range(1, files + 1):
+            pg.get_by_role("button", name="Open file %d" % k, exact=True).click(); pg.wait_for_timeout(2000)
+            for name in ("View full reference", "Download original source"):
+                urls.setdefault(name, []).append(urllib.parse.urljoin(SITE, pg.get_by_role("link", name=name).first.get_attribute("href")))
+        ref = urls["View full reference"][0]; raws = list(dict.fromkeys(urls["Download original source"]))
+        base = lambda u: urllib.request.url2pathname(u.split("?")[0].rsplit("/", 1)[-1])
+        if all(base(u).split(".")[0] in have for u in raws): print("SKIP %s (already pulled)" % title); continue
+        for u in [ref] + raws:                      # links carry the session token: never print them
+            dst = os.path.join(inbox, base(u))
+            if not os.path.exists(dst):
+                r = pg.context.request.get(u, timeout=600_000)    # the site wants the browser's cookies (plain urllib: 403)
+                if not r.ok: sys.exit("download failed (%d) for %s" % (r.status, base(u)))
+                open(dst + ".part", "wb").write(r.body()); os.replace(dst + ".part", dst)
+        m = re.search(r"[0-9a-f]{6,}", base(ref)); job = "%s_%s" % (datetime.datetime.now().strftime("%Y-%m-%d_%H%M"), m.group(0)[:6])
+        while job in used or os.path.exists(os.path.join(jobs, job)): job += "-2"
+        used.add(job)
+        groups.append(dict(job=job, reference=base(ref), raws=[base(u) for u in raws], confidence="high",
+                           why="studio request %r (%d raw clip(s))" % (title, len(raws)), title=title, captions=brief_captions(text),
+                           brief=text[text.find("[VIRAL REEL BRIEF]"):text.find("Look references")].strip()))
+        print("%s: %s  ref + %d raw clip(s)  captions: %r" % (job, title, len(raws), groups[-1]["captions"]))
+    if groups:
+        json.dump(dict(method="studio request", groups=groups), open(os.path.join(inbox, ".groups.json"), "w", encoding="utf-8"),
+                  indent=2, ensure_ascii=False)
+        print("\nnext: python pipeline/sort_inbox.py --apply")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] != "push": sys.exit(__doc__)
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd not in ("pull", "push") or (cmd == "push" and len(sys.argv) < 3): sys.exit(__doc__)
     for j in sys.argv[2:]: job_upload(j)                 # check every job before uploading any
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(PROFILE, headless=True, viewport={"width": 1280, "height": 900})
         pg = ctx.pages[0] if ctx.pages else ctx.new_page()
+        if cmd == "pull": pull(pg)
         for j in sys.argv[2:]: push(pg, j)
         ctx.close()
