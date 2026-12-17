@@ -4,8 +4,11 @@ Recreates viral reference reels from the model's raw takes.
 
 - `inbox/`: references and raw takes from many jobs, mixed together, with whatever file names they
   came with.
-- `jobs/<name>/`: one folder per video, created by `pipeline/sort_inbox.py --apply`. All outputs go
-  in `jobs/<name>/work/`.
+- `jobs/<name>/`: one folder per video, created by `pipeline/sort_inbox.py --apply`. It shows only
+  the reference and raw takes: every working file (plan, sheets, JSON, caption images) goes in its
+  hidden `jobs/<name>/.work/`.
+- `output/`: every job's finished video and its `_review.mp4` comparison, all in this one folder and
+  nothing else (user's rule). Never leave working files in `jobs/<name>/`, `inbox/` or `output/`.
 - `pipeline/`: the scripts. `pipeline/tests/run_tests.py` is the regression suite.
 - `LEARNINGS.md`: situations already solved. Read it before a job and add to it after.
 

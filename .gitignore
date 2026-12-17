@@ -3,6 +3,8 @@ inbox/*
 !inbox/README.txt
 jobs/*
 !jobs/README.txt
+output/
+.DS_Store
 pipeline/tests/fixtures/
 pipeline/tests/_work/
 __pycache__/

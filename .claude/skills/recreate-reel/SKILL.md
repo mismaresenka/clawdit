@@ -30,15 +30,19 @@ Run every command from the project root, using `python` or `python3`, whichever 
    `LEARNINGS.md`. If neither covers it, extend the pipeline.
 
 ## Steps
+Folders stay tidy (user's rule): the deliverable and its `_review.mp4` land in `output/` (one folder
+for every job; render and verify put them there), and everything else stays in the job's hidden
+`.work/`. Put your own scratch files (frame grids, crops) in `.work/` or the session scratchpad, never
+next to the user's media or videos.
 0. **Inbox** (when asked to process the inbox): run `python pipeline/sort_inbox.py`, open
-   `inbox/_groups.png`, and check that each raw take recreates its row's reference. Fix wrong
-   rows in `inbox/_groups.json`. For rows marked "no usable download times", pair the files by eye.
+   `inbox/.groups.png`, and check that each raw take recreates its row's reference. Fix wrong
+   rows in `inbox/.groups.json`. For rows marked "no usable download times", pair the files by eye.
    Then run `python pipeline/sort_inbox.py --apply` and do steps 1–8 for every new job.
 1. Read `LEARNINGS.md`, which lists situations already solved.
 2. Run `python pipeline/prepare.py jobs/<name>`. It prints, per shot, the kind (video or still
    photo), a strategy, ranked candidates with reasons and sheets, and the captions. It also writes
-   `work/plan.draft.json`, which already renders.
-3. **Review every shot** using `work/sheets/ref_shots.png` and the candidate sheets:
+   `.work/plan.draft.json`, which already renders.
+3. **Review every shot** using `.work/sheets/ref_shots.png` and the candidate sheets:
    - She performed it, or it's an insert (meme, stock, other people)? Inserts get
      `"source": "reference"`.
    - Video shot: `<shot>_cand<N>.png` shows the reference (top) against what each candidate would
@@ -47,14 +51,14 @@ Run every command from the project root, using `python` or `python3`, whichever 
      whose pose and expression match best, with eyes open and no blur. Never pick a blink or a
      half-turn.
 4. **Captions.** OCR is a first draft and the crop image is the truth. Open each
-   `work/captions/caption_NN.png` and read it yourself. Set `"text"` exactly as shown, using
+   `.work/captions/caption_NN.png` and read it yourself. Set `"text"` exactly as shown, using
    `\n` between lines, and keep punctuation and emojis. If the crop clearly looks like a different
    bundled font, set `"font"`. If you can see a caption in the reference that OCR missed, add it
    to the plan with `style` copied from a similar caption, plus `start_frame` and `end_frame`.
    Find frame numbers by extracting frames with ffmpeg.
-5. **Write `work/plan.json`**, starting from the draft. Every choice gets a line in `notes`.
-6. Run `python pipeline/render.py jobs/<name>/work/plan.json`, then
-   `python pipeline/verify.py jobs/<name>/work/plan.json`. If a check fails, fix the plan and
+5. **Write `.work/plan.json`**, starting from the draft. Every choice gets a line in `notes`.
+6. Run `python pipeline/render.py jobs/<name>/.work/plan.json`, then
+   `python pipeline/verify.py jobs/<name>/.work/plan.json`. If a check fails, fix the plan and
    render again, up to 3 times. If a check itself is wrong for a new situation (a false failure),
    that is a pipeline gap: use the improvement protocol. Never ignore a failure or weaken a check.
 7. **Look at the result.** Extract one frame per shot plus the first frame after each cut, and
@@ -79,7 +83,7 @@ Run every command from the project root, using `python` or `python3`, whichever 
 | No bundled font is close | Add an open-licence font (improvement protocol): Google Fonts via `npm pack @fontsource/<name>`, which contains `.woff` files. Put the file in `pipeline/fonts/` and add an entry to `FONTS` in `pipeline/caption.py`. |
 | Inserts with burned-in captions | Handled automatically: plain text stays as burned in; a boxed caption is redrawn over its own plate. |
 
-Plan fields per segment: `shot`, `source` (a raw file relative to `work/`, or `"reference"`),
+Plan fields per segment: `shot`, `source` (a raw file relative to `.work/`, or `"reference"`),
 `mode` (`trim`, `hold` or `retime`), `source_in_frame`, `source_out_frame` (retime only),
 `pad_start`/`pad_end` (trim only), `reframe` `{x, y, zoom}`, and `interpolate: "blend"`
 (smoother slow motion).

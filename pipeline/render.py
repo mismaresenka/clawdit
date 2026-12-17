@@ -16,18 +16,26 @@ Plan-level "timeline": {"trim_start": N, "trim_end": M} drops N frames from the 
 end of the reference (video and audio together).
 
 usage: python3 -I render.py PLAN.json
-writes the video, <video>_render.json (what was rendered, frame by frame - verify.py reads it) and
-render_cmd.txt
+writes the video into output/ (next to jobs/, shared by every job), and into the plan's folder (the
+job's .work/) <video>_render.json (what was rendered, frame by frame - verify.py reads it), render_cmd.txt
+and caption_png/
 """
 import sys, os, re, json, subprocess, unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from caption import render as render_caption, FONTS, anchor_box
 from motion import probe
 
-def output_path(plan, A):
-    """The plan's output path, or, when it sets none, a file name made from the caption texts
-    (the plan's corrected text, else the OCR reading) in screen order."""
-    if plan["output"].get("path"): return plan["output"]["path"]
+def sidecar(work, out, suffix):
+    """A working file that belongs with the deliverable `out`, kept in the job's work folder."""
+    return os.path.join(work, os.path.splitext(os.path.basename(out))[0] + suffix)
+
+
+def output_path(plan, A, work):
+    """The plan's output path (relative to its work folder), or, when it sets none,
+    output/<caption texts>.mp4: the plan's corrected texts, else the OCR reading, in screen order.
+    output/ sits next to jobs/ and holds every job's deliverables, so a name another job already
+    took gets this job's name added."""
+    if plan["output"].get("path"): return os.path.join(work, plan["output"]["path"])
     ocr = {c["id"]: c["text"] for c in A["captions"]}
     texts = [c.get("text") or ocr.get(c["id"], "") for c in plan.get("captions", [])]
     name = unicodedata.normalize("NFC", " - ".join(" ".join(t.split()) for t in texts if t.strip()))
@@ -35,7 +43,12 @@ def output_path(plan, A):
                    and not "\ufe00" <= ch <= "\ufe0f")              # emoji and their joiners/variation marks
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", " ".join(name.split()))
     if len(name) > 80: name = name[:80].rsplit(" ", 1)[0]      # keep Windows paths short; cut at a word
-    return (name.strip(" .-") or "recreated") + ".mp4"
+    name = name.strip(" .-") or "recreated"
+    job = os.path.dirname(os.path.abspath(work)); folder = os.path.join(os.path.dirname(os.path.dirname(job)), "output")
+    p = os.path.join(folder, name + ".mp4")
+    if os.path.exists(p) and not os.path.exists(sidecar(work, p, "_render.json")):
+        p = os.path.join(folder, "%s (%s).mp4" % (name, os.path.basename(job)))
+    return p
 
 
 IG_TOP_SAFE = 0.14   # top share of a 9:16 reel covered by Instagram's header UI
@@ -76,7 +89,7 @@ def main(plan_path):
     base = os.path.dirname(os.path.abspath(plan_path))
     rel = lambda p: p if os.path.isabs(p) else os.path.join(base, p)
     A = json.load(open(rel(plan["analysis"]), encoding="utf-8"))
-    out = dict(plan["output"], path=output_path(plan, A)); W, H = out["width"], out["height"]; fps = A["fps"]
+    out = dict(plan["output"], path=output_path(plan, A, base)); W, H = out["width"], out["height"]; fps = A["fps"]
     cx, cy, cw, ch = A["content_rect"]
     segs, t0, t1 = effective_segments(plan, A)
     total = sum(s["n"] for s in segs)
@@ -93,7 +106,7 @@ def main(plan_path):
     # ---- captions: plates and positions (decided first: reference clips are aligned to them)
     scale = W / A["width"]
     caps = {c["id"]: c for c in A["captions"]}
-    cap_dir = os.path.join(os.path.dirname(rel(out["path"])), "caption_png")
+    cap_dir = os.path.join(base, "caption_png")
     os.makedirs(cap_dir, exist_ok=True); placed = []
     for j, c in enumerate(plan.get("captions", [])):
         ref = caps.get(c.get("id"), {})
@@ -199,11 +212,12 @@ def main(plan_path):
     else:
         cmd += ["-c:a", "copy"]
     cmd += ["-movflags", "+faststart", rel(out["path"])]
-    open(os.path.join(os.path.dirname(rel(out["path"])), "render_cmd.txt"), "w").write(" ".join(cmd))
+    os.makedirs(os.path.dirname(out["path"]), exist_ok=True)
+    open(os.path.join(base, "render_cmd.txt"), "w").write(" ".join(cmd))
     subprocess.run(cmd, check=True)
     json.dump(dict(frames=total, timeline=dict(trim_start=t0, trim_end=A["frames"] - t1), segments=segs,
                    captions=report, inputs=inputs),
-              open(os.path.splitext(rel(out["path"]))[0] + "_render.json", "w"), indent=2)
+              open(sidecar(base, out["path"], "_render.json"), "w"), indent=2)
     print("rendered", rel(out["path"]), "frames", total)
 
 

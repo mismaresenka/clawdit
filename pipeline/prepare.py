@@ -12,7 +12,7 @@ How files are told apart (first rule that settles it wins):
   If neither settles it, nothing is guessed: job.json gets status "needs_input" and exit code 2.
 Raw takes are ordered by their recording time (camera metadata), then by name.
 
-Writes into jobs/<name>/work/: job.json, ref_analysis.json, candidates_<shot>.json, sheets/*.png,
+Writes into jobs/<name>/.work/ (hidden: the job folder shows only the user's media): job.json, ref_analysis.json, candidates_<shot>.json, sheets/*.png,
 plan.draft.json (top-scoring candidate per shot - must be checked against the sheets before use).
 """
 import sys, os, re, json, subprocess
@@ -73,7 +73,7 @@ def shot_sheet(A, out_png):
 
 
 def main(job):
-    job = os.path.abspath(job); work = os.path.join(job, "work")
+    job = os.path.abspath(job); work = os.path.join(job, ".work")
     os.makedirs(os.path.join(work, "sheets"), exist_ok=True)
     files = [info(os.path.join(job, n)) for n in sorted(os.listdir(job))
              if os.path.splitext(n)[1].lower() in VIDEO_EXT and not any(re.search(p, n, re.I) for p in SKIP_NAME)]
@@ -156,7 +156,7 @@ def main(job):
         print("%s  %r  frames %d-%d  OCR conf %.0f  %s%s  font: %s" % (c["id"], c["text"], c["start_frame"], c["end_frame"], c["ocr_conf"],
               "boxed" if st.get("plate") else "plain text", ", outline" if st.get("outline") else "", st.get("font", {}).get("name", "default")))
         print("      crop: %s   other readings: %s" % (os.path.relpath(c["crop"], job), c.get("ocr_readings")))
-    print("\ndraft plan (renderable as is): work/plan.draft.json")
+    print("\ndraft plan (renderable as is): .work/plan.draft.json")
     for n in plan["notes"]: print("  " + n)
 
 

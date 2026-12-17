@@ -11,7 +11,7 @@ import os, sys, json, shutil, subprocess, time, difflib, re
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPE = os.path.dirname(HERE)
 PY = sys.executable
-FIX = os.path.join(HERE, "fixtures"); WORK = os.path.join(HERE, "_work")
+FIX = os.path.join(HERE, "fixtures"); WORK = os.path.join(HERE, "_work", "jobs"); OUTPUT = os.path.join(HERE, "_work", "output")   # same layout as jobs/ + output/
 results = []
 
 
@@ -37,12 +37,12 @@ def job(case):
     code, out = sh(os.path.join(PIPE, "prepare.py"), d)
     check("%s: prepare runs" % case, code == 0, "" if code == 0 else out[-400:])
     if code: return None, None, None
-    w = os.path.join(d, "work")
+    w = os.path.join(d, ".work")
     return d, json.load(open(os.path.join(w, "ref_analysis.json"))), json.load(open(os.path.join(w, "plan.draft.json")))
 
 
 def render_verify(case, plan, label):
-    w = os.path.join(WORK, case, "work"); p = os.path.join(w, "plan_%s.json" % label)
+    w = os.path.join(WORK, case, ".work"); p = os.path.join(w, "plan_%s.json" % label)
     plan = dict(plan, output=dict(plan["output"], path="out_%s.mp4" % label))
     json.dump(plan, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)   # raw UTF-8, as an editor saves it
     code, out = sh(os.path.join(PIPE, "render.py"), p)
@@ -84,23 +84,30 @@ def case_still():
     segs = P["segments"]
     check("still: draft holds a frame for the photo", segs[0].get("mode") == "hold", str(segs[0]))
     check("still: draft reuses the reference for the insert", segs[1].get("source") == "reference", str(segs[1]))
-    check("still: stills sheet made", os.path.exists(os.path.join(d, "work", "sheets", "shot00_stills.png")))
+    check("still: stills sheet made", os.path.exists(os.path.join(d, ".work", "sheets", "shot00_stills.png")))
     render_verify("case_still", P, "draft")
     curly = dict(P, captions=[dict(P["captions"][0], text="Soon I\u2019ll finally\nwear a white dress")] + P["captions"][1:])
     render_verify("case_still", curly, "curly")
-    rep = os.path.join(d, "work", "out_curly_render.json")
+    rep = os.path.join(d, ".work", "out_curly_render.json")
     got = json.load(open(rep, encoding="utf-8"))["captions"][0]["text"] if os.path.exists(rep) else None
     check("still: non-ASCII caption text survives (plan saved as UTF-8)", got == "Soon I\u2019ll finally\nwear a white dress", repr(got))
     # no output path: the file is named from the plan's (corrected) caption texts; render and verify agree on it
-    w = os.path.join(d, "work"); p = os.path.join(w, "plan_named.json")
+    w = os.path.join(d, ".work"); p = os.path.join(w, "plan_named.json")
     named = dict(curly, captions=[curly["captions"][0], dict(curly["captions"][1], text="The white dress \U0001F470")])
     check("still: draft leaves the output name to the captions", "path" not in P["output"], str(P["output"]))
     json.dump(named, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     code, out = sh(os.path.join(PIPE, "render.py"), p)
     code2, out2 = sh(os.path.join(PIPE, "verify.py"), p) if not code else (code, out)
-    want = os.path.join(w, "Soon I\u2019ll finally wear a white dress - The white dress.mp4")
-    check("still: output named from captions (render + verify)", code == 0 and code2 == 0 and os.path.exists(want),
-          ascii(sorted(f for f in os.listdir(w) if f.startswith("Soon"))) + (out + out2)[-300:] * bool(code or code2))
+    name = "Soon I\u2019ll finally wear a white dress - The white dress"
+    got = sorted(f for f in os.listdir(OUTPUT) if f.startswith("Soon")) if os.path.isdir(OUTPUT) else []
+    check("still: output named from captions, only the video and review in output/ (render + verify)",
+          code == 0 and code2 == 0 and got == [name + ".mp4", name + "_review.mp4"]
+          and all(os.path.exists(os.path.join(w, name + s)) for s in ("_render.json", "_verify.json")),
+          ascii(got) + (out + out2)[-300:] * bool(code or code2))
+    sys.path.insert(0, PIPE); import render
+    other = os.path.join(WORK, "case_other", ".work")
+    taken = render.output_path(named, json.load(open(os.path.join(w, "ref_analysis.json"), encoding="utf-8")), other)
+    check("still: a name another job took gets the job's name", os.path.basename(taken) == name + " (case_other).mp4", ascii(taken))
 
 
 def case_short():
@@ -131,7 +138,7 @@ def case_letterbox():
     plan = dict(P, segments=[P["segments"][0]] + [dict(shot=s["id"], source="reference") for s in A["shots"][1:]],
                 captions=[dict(id=cap["id"], text="\U0001F384 " + cap["text"].replace("\n", " "), style=style)])
     render_verify("case_letterbox", plan, "emoji")
-    png = os.path.join(d, "work", "caption_png", "cap00.png")
+    png = os.path.join(d, ".work", "caption_png", "cap00.png")
     import numpy as np
     from PIL import Image
     sys.path.insert(0, PIPE); from caption import emoji_font
@@ -144,7 +151,7 @@ def case_letterbox():
         check("letterbox: caption with emoji rendered (no emoji font: emoji dropped)", os.path.exists(png), png)
     from caption import render as render_caption
     for t in (cap["text"], "what do\nyou want\nfor Christmas???"):   # line count differs from the reference's
-        out = os.path.join(d, "work", "restack.png"); render_caption(t, style, 1.0, out)
+        out = os.path.join(d, ".work", "restack.png"); render_caption(t, style, 1.0, out)
         a = np.array(Image.open(out))[..., 3] > 0
         edges = a[:2].sum() + a[-2:].sum() + a[:, :2].sum() + a[:, -2:].sum()
         check("letterbox: restacked caption fits its block (%d lines)" % (t.count("\n") + 1), edges == 0, "%d edge pixels" % edges)
@@ -190,7 +197,7 @@ def case_inbox():
             dst = os.path.join(inbox, fn); shutil.copy(os.path.join(FIX, case, fn), dst)
             os.utime(dst, (t + k * 600 + j * 3, t + k * 600 + j * 3)); truth[fn] = case
     code, out = sh(os.path.join(PIPE, "sort_inbox.py"), "--inbox", inbox, "--jobs", jobs)
-    G = json.load(open(os.path.join(inbox, "_groups.json"))) if code == 0 else {"groups": []}
+    G = json.load(open(os.path.join(inbox, ".groups.json"))) if code == 0 else {"groups": []}
     ok = len(G["groups"]) == 3 and all(len({truth[f] for f in [g["reference"]] + g["raws"]}) == 1 for g in G["groups"])
     check("inbox: files grouped into the right jobs", ok, "" if ok else out[-300:])
 
@@ -199,6 +206,7 @@ def main():
     want = sys.argv[1:]
     if not os.path.exists(os.path.join(FIX, "extra", "ref_samepal.mp4")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
+    shutil.rmtree(OUTPUT, ignore_errors=True)
     t = time.time()
     for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("setup", case_setup), ("inbox", case_inbox)]:
         if not want or any(w in name for w in want): fn()

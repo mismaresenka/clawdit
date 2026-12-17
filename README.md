@@ -19,10 +19,11 @@ it meets a situation the pipeline can't handle yet.
 
 ## Daily use
 Download references and raw clips into `inbox/` without renaming them, then tell Claude Code
-`process the inbox`. Each job ends up with `jobs/<job>/work/<captions>.mp4` (the deliverable, named
+`process the inbox`. Every job's results land in one folder, `output/`: `<captions>.mp4` (the deliverable, named
 after its caption texts, e.g. `Soon I’ll finally wear a white dress - The white dress.mp4`; set
 `output.path` in the plan to choose a name) and `<captions>_review.mp4` (reference and output side
-by side). The report lists every decision it
+by side), and nothing else. Working files (plans, sheets, JSON) stay out of sight in each job's
+hidden `.work/` folder; a job can be redone or tweaked only while its `.work/` exists. The report lists every decision it
 made and how to change it.
 
 ## What it handles
@@ -53,9 +54,9 @@ only you can provide), at the end, after delivering everything else.
 ## Running it by hand
 ```
 python pipeline/sort_inbox.py [--apply]          # group the inbox into jobs
-python pipeline/prepare.py jobs/<job>            # analyze, choose fills, write work/plan.draft.json
-python pipeline/render.py jobs/<job>/work/plan.json
-python pipeline/verify.py jobs/<job>/work/plan.json
+python pipeline/prepare.py jobs/<job>            # analyze, choose fills, write .work/plan.draft.json
+python pipeline/render.py jobs/<job>/.work/plan.json
+python pipeline/verify.py jobs/<job>/.work/plan.json
 python pipeline/tests/run_tests.py               # regression suite
 ```
 

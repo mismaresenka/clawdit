@@ -1,6 +1,6 @@
 """Sort a mixed inbox of references and raw takes into job folders.
 
-    python pipeline/sort_inbox.py            # propose groups: inbox/_groups.json + inbox/_groups.png
+    python pipeline/sort_inbox.py            # propose groups: inbox/.groups.json + inbox/.groups.png (hidden)
     python pipeline/sort_inbox.py --apply    # move files into jobs/<job>/ as listed in inbox/_groups.json
 
 Each file is first labelled reference or raw take (same rules as prepare.py: name, then content).
@@ -11,7 +11,7 @@ Raw takes are then grouped with a reference by the first signal that works:
   2. Download time: files that arrived close together (default within 90 s of each other) are one
      job. If several references arrived together, each raw goes to the nearest reference in time
      and the group is flagged "check".
-Nothing moves until --apply. Edit inbox/_groups.json first to correct a grouping.
+Nothing moves until --apply. Edit inbox/.groups.json first to correct a grouping.
 """
 import os, sys, re, json, shutil, argparse, subprocess, datetime
 import numpy as np, cv2
@@ -153,40 +153,40 @@ def propose(inbox, gap):
     for g in groups:
         g["job"] = job_name(g, key, used) if g["ref"] else None
     groups.sort(key=lambda g: (g["ref"] is None, g["job"] or ""))
-    preview(groups, os.path.join(inbox, "_groups.png"))
+    preview(groups, os.path.join(inbox, ".groups.png"))
     out = dict(method=method, gap_seconds=gap, groups=[dict(job=g["job"], reference=g["ref"]["name"] if g["ref"] else None,
                raws=[w["name"] for w in g["raws"]], confidence=g["confidence"], why=g["why"]) for g in groups],
                files={f["name"]: dict(role="reference" if f["is_ref"] else "raw", labelled_by=f["labelled_by"],
                                       duration=f["duration"], camera=f["camera"], page=f["page"]) for f in files})
-    json.dump(out, open(os.path.join(inbox, "_groups.json"), "w"), indent=2)
+    json.dump(out, open(os.path.join(inbox, ".groups.json"), "w"), indent=2)
     print("grouped by %s\n" % method)
     for g in out["groups"]:
         print("%-26s [%s] %s" % (g["job"] or "UNMATCHED", g["confidence"], g["why"]))
         if g["reference"]: print("    reference: %s" % g["reference"])
         for w in g["raws"]: print("    raw:       %s" % w)
     print("\npreview: %s\nedit %s to fix any grouping, then run with --apply" % (
-        os.path.join(inbox, "_groups.png"), os.path.join(inbox, "_groups.json")))
+        os.path.join(inbox, ".groups.png"), os.path.join(inbox, ".groups.json")))
 
 
 def apply(inbox, jobs):
-    G = json.load(open(os.path.join(inbox, "_groups.json"), encoding="utf-8"))
+    G = json.load(open(os.path.join(inbox, ".groups.json"), encoding="utf-8"))
     made = []
     for g in G["groups"]:
         if not g["job"] or not g["reference"]: continue
-        d = os.path.join(jobs, g["job"]); os.makedirs(d, exist_ok=True)
+        d = os.path.join(jobs, g["job"]); os.makedirs(os.path.join(d, ".work"), exist_ok=True)
         for n in [g["reference"]] + g["raws"]:
             src = os.path.join(inbox, n)
             if os.path.exists(src): shutil.move(src, os.path.join(d, n))
         json.dump(dict(g, method=G["method"], sorted_at=datetime.datetime.now().isoformat(timespec="seconds")),
-                  open(os.path.join(d, "sorted_from_inbox.json"), "w"), indent=2)
+                  open(os.path.join(d, ".work", "sorted_from_inbox.json"), "w"), indent=2)
         made.append(d)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     for ext in ("json", "png"):
-        p = os.path.join(inbox, "_groups.%s" % ext)
-        if os.path.exists(p): os.replace(p, os.path.join(inbox, "_applied_%s.%s" % (stamp, ext)))
+        p = os.path.join(inbox, ".groups.%s" % ext)
+        if os.path.exists(p): os.replace(p, os.path.join(inbox, ".applied_%s.%s" % (stamp, ext)))
     print("created %d job(s):" % len(made))
     for d in made: print("  ", d)
-    left = [n for n in os.listdir(inbox) if os.path.splitext(n)[1].lower() in VIDEO_EXT and not n.startswith("_")]
+    left = [n for n in os.listdir(inbox) if os.path.splitext(n)[1].lower() in VIDEO_EXT and not n.startswith(("_", "."))]
     if left: print("left in inbox (unmatched):", ", ".join(left))
 
 

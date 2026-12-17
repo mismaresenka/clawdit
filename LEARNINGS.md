@@ -119,3 +119,11 @@ put shot00 mid-take and called shot01 a reference insert because "its frames wer
 when she performs every shot; check the sheets before trusting that note. The font auto-match picked
 Open Sans Bold, visibly heavier than the reference; DM Sans at weight 550 matched (a plan `font` can be a
 dict with `path` and `axes`, so any weight of a variable font works). *(plan-level)*
+
+## Tidy folders (user's rule, 2026-12-17)
+The user wants to see only results: `output/` (next to `jobs/`) holds every job's deliverable and its
+`_review.mp4`, nothing else; each job folder shows only the reference and raw takes, with all working
+files in a hidden `jobs/<job>/.work/`; the inbox preview is `inbox/.groups.png/.json`. A caption-derived
+name already taken in `output/` by another job gets ` (<job>)` added, so jobs never overwrite each other.
+*(render.output_path/sidecar, verify, prepare, sort_inbox; tests "only the video and review in output/",
+"a name another job took")*

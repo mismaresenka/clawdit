@@ -12,7 +12,7 @@ import sys, os, json, subprocess
 import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from motion import probe, frames
-from render import output_path
+from render import output_path, sidecar
 from align import take_range
 
 
@@ -38,8 +38,8 @@ def main(plan_path):
     plan = json.load(open(plan_path, encoding="utf-8")); base = os.path.dirname(os.path.abspath(plan_path))
     rel = lambda p: p if os.path.isabs(p) else os.path.join(base, p)
     A = json.load(open(rel(plan["analysis"]), encoding="utf-8"))
-    out_path = rel(output_path(plan, A))
-    R = json.load(open(os.path.splitext(out_path)[0] + "_render.json", encoding="utf-8"))
+    out_path = output_path(plan, A, base)
+    R = json.load(open(sidecar(base, out_path, "_render.json"), encoding="utf-8"))
     results = []
     def check(name, ok, detail):
         results.append(dict(check=name, ok=bool(ok), detail=detail))
@@ -212,7 +212,7 @@ def main(plan_path):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", A["reference"], "-i", out_path, "-filter_complex",
                     "[0:v]scale=-2:960[a];[1:v]scale=-2:960[b];[a][b]hstack=inputs=2[v]", "-map", "[v]", "-map", "1:a",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "copy", review], check=True)
-    json.dump(results, open(os.path.splitext(out_path)[0] + "_verify.json", "w"), indent=2)
+    json.dump(results, open(sidecar(base, out_path, "_verify.json"), "w"), indent=2)
     failed = [r for r in results if not r["ok"]]
     print("\n%d/%d checks passed. review video: %s" % (len(results) - len(failed), len(results), review))
     sys.exit(1 if failed else 0)
