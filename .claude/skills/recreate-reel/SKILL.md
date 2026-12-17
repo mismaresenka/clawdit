@@ -53,7 +53,12 @@ Folders stay tidy (user's rule): the deliverable and its `_review.mp4` land in `
 for every job; render and verify put them there), and everything else stays in the job's hidden
 `.work/`. Put your own scratch files (frame grids, crops) in `.work/` or the session scratchpad, never
 next to the user's media or videos.
-0. **Studio requests** (when asked to process the studio's requests): run `python pipeline/studio.py pull`,
+0. **Studio requests** (when asked to process the studio's requests): run `python pipeline/run.py`. It
+   pulls, sorts, prepares every new job in parallel, renders each draft as it is, verifies, and prints one
+   summary per job: video, verify result, and flags (CHECK notes, doubtful shots, failed checks). Then do
+   steps 3-9 only where something is flagged or looks wrong (each change an OVERRIDE), plus the one look
+   at every result (step 7). `--no-pull` does the same for a hand-filled inbox. If it says "signed out",
+   the user runs `python pipeline/studio.py login` (it asks for the emailed code). The single steps: `python pipeline/studio.py pull`,
    then `python pipeline/sort_inbox.py --apply`. pull downloads every assigned request (its reference and
    every raw clip; a request can have several) and records the pairing and the brief, so no pairing by eye.
    **Inbox** (when asked to process the inbox): run `python pipeline/sort_inbox.py`, open

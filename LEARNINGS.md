@@ -262,3 +262,11 @@ shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup
 - After "Choose edit file" the site processes the video first ("Working...", "Selected file - not saved")
   before "Submit for review" appears: 30 s was too short for a 17 s video. push now waits up to 15 min.
 - Reruns: push skips archiving when only one file is left, and skips jobs already submitted.
+
+## run.py and studio.py login (2026-12-17, user request)
+- `run.py` chains pull, sort, prepare (up to 4 jobs at once), the draft rendered as is, and verify, then
+  prints per job: video, verify result, flags. It stops before applying a hand-filled inbox whose pairing
+  isn't "high" confidence. A job counts as new while it has no .work/plan.json.
+- `studio.py login` keeps the browser open while the user reads the emailed code, because the site
+  wants the code in the tab that requested it. The email comes from the argument, STUDIO_EMAIL, or a prompt
+  (never stored in the repo).

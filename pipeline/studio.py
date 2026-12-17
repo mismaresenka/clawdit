@@ -1,5 +1,6 @@
 """Upload finished videos to the studio site as the cut for their request.
 
+    python pipeline/studio.py login [email]             # sign in (asks for the emailed code); or STUDIO_EMAIL
     python pipeline/studio.py pull                      # download every assigned request into inbox/, as jobs
     python pipeline/studio.py push jobs/<name> [...]    # upload approved videos
 
@@ -9,7 +10,6 @@ the brief; then `sort_inbox.py --apply` makes the jobs as usual.
 Only for videos the user has approved (user's rule: they watch output/ first). A job's request is the
 raw take's file name (d_<id>.mov is deliverable d_<id>). Uses the signed-in browser profile at
 ~/.cache/clawdit-playwright-profile; screenshots of each upload go in the job's .work/.
-shortcut: no login command (sign-in needs the emailed code); sign in once by hand when it expires.
 """
 import sys, os, re, glob, json, time, datetime, urllib.request, urllib.parse
 from playwright.sync_api import sync_playwright
@@ -34,7 +34,7 @@ def job_upload(job):
 def open_file(pg, did):
     """Open one file of a request; returns the page text. Checks the panel really shows that file."""
     pg.goto("%s/pipeline?deliverable=%s" % (SITE, did), wait_until="networkidle"); pg.wait_for_timeout(1500)
-    if pg.locator("input[type=email]").count(): sys.exit("signed out: sign in once in the browser profile, then retry")
+    if pg.locator("input[type=email]").count(): sys.exit("signed out: run python pipeline/studio.py login, then retry")
     src = pg.get_by_role("link", name="Download original source").first.get_attribute("href") or ""
     if did not in src: sys.exit("could not open file %s (panel shows %s)" % (did, re.sub(r"\?.*", "", src.rsplit("/", 1)[-1])))
     return pg.inner_text("body")
@@ -63,7 +63,7 @@ def archive_extra(pg, keep, extra):
 def editing_titles(pg):
     """Titles of the requests still waiting for a cut (the Editing list)."""
     pg.goto(SITE + "/pipeline", wait_until="networkidle"); pg.wait_for_timeout(1500)
-    if pg.locator("input[type=email]").count(): sys.exit("signed out: sign in once in the browser profile, then retry")
+    if pg.locator("input[type=email]").count(): sys.exit("signed out: run python pipeline/studio.py login, then retry")
     return [t.split("\n")[0].split(" · ", 1)[-1] for t in pg.locator("button").all_inner_texts() if " · " in t.split("\n")[0]]
 
 
@@ -91,6 +91,25 @@ def push(pg, job):
     plan["submitted"] = dict(deliverable=did, title=title, video=os.path.basename(video), at=time.strftime("%Y-%m-%d %H:%M"))
     json.dump(plan, open(plan_p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     print("%s: submitted %s as %r (now in review)" % (job, os.path.basename(video), title))
+
+
+def login(pg, email):
+    """Sign in with the emailed 6-digit code, typed here. The site wants the code in the tab that asked for
+    it, so the browser stays open while you check your email. The session is kept in PROFILE."""
+    pg.goto(SITE + "/pipeline", wait_until="networkidle"); pg.wait_for_timeout(1500)
+    if not pg.locator("input[type=email]").count(): print("already signed in"); return
+    email = email or os.environ.get("STUDIO_EMAIL") or input("invited email: ").strip()
+    pg.fill("input[type=email]", email); pg.get_by_role("button", name="Email me a sign-in code").click()
+    code = pg.locator('input[placeholder="000000"]'); code.wait_for(timeout=30_000)
+    print("a sign-in code was sent to %s (check spam too)" % email)
+    for _ in range(3):
+        c = re.sub(r"\D", "", input("6-digit code: "))
+        code.fill(c); pg.get_by_role("button", name="Sign in with code").click()
+        try:
+            pg.locator("input[type=email]").wait_for(state="detached", timeout=20_000); print("signed in"); return
+        except Exception:
+            print("not accepted, try again (or use the newest code)")
+    sys.exit("sign-in failed")
 
 
 def brief_captions(text):
@@ -133,6 +152,7 @@ def pull(pg, inbox="inbox", jobs="jobs"):
                            why="studio request %r (%d raw clip(s))" % (title, len(raws)), title=title, captions=brief_captions(text),
                            brief=text[text.find("[VIRAL REEL BRIEF]"):text.find("Look references")].strip()))
         print("%s: %s  ref + %d raw clip(s)  captions: %r" % (job, title, len(raws), groups[-1]["captions"]))
+    if not groups: print("pull: no new requests waiting for a cut")
     if groups:
         json.dump(dict(method="studio request", groups=groups), open(os.path.join(inbox, ".groups.json"), "w", encoding="utf-8"),
                   indent=2, ensure_ascii=False)
@@ -141,11 +161,14 @@ def pull(pg, inbox="inbox", jobs="jobs"):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in ("pull", "push") or (cmd == "push" and len(sys.argv) < 3): sys.exit(__doc__)
-    for j in sys.argv[2:]: job_upload(j)                 # check every job before uploading any
+    if cmd not in ("login", "pull", "push") or (cmd == "push" and len(sys.argv) < 3): sys.exit(__doc__)
+    if cmd == "push":
+        for j in sys.argv[2:]: job_upload(j)             # check every job before uploading any
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(PROFILE, headless=True, viewport={"width": 1280, "height": 900})
         pg = ctx.pages[0] if ctx.pages else ctx.new_page()
+        if cmd == "login": login(pg, sys.argv[2] if len(sys.argv) > 2 else None)
         if cmd == "pull": pull(pg)
-        for j in sys.argv[2:]: push(pg, j)
+        if cmd == "push":
+            for j in sys.argv[2:]: push(pg, j)
         ctx.close()

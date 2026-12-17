@@ -296,13 +296,27 @@ def case_inbox():
     check("inbox: files grouped into the right jobs", ok, "" if ok else out[-300:])
 
 
+def case_run():
+    d = os.path.join(WORK, "case_run"); shutil.rmtree(d, ignore_errors=True)
+    inbox, jobs = os.path.join(d, "inbox"), os.path.join(d, "jobs"); os.makedirs(inbox); os.makedirs(jobs)
+    t = time.time() - 3600
+    for j, fn in enumerate(sorted(os.listdir(os.path.join(FIX, "case_trim")))):
+        dst = os.path.join(inbox, fn); shutil.copy(os.path.join(FIX, "case_trim", fn), dst); os.utime(dst, (t + j, t + j))
+    code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox, "--jobs", jobs)
+    vids = [f for f in os.listdir(os.path.join(d, "output")) if not f.endswith("_review.mp4")] if os.path.isdir(os.path.join(d, "output")) else []
+    check("run: inbox -> job -> video + review, verified, in one command", len(vids) == 1 and "checks passed" in out
+          and "FAIL" not in out and len(os.listdir(jobs)) == 1, out[-500:])
+    code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox, "--jobs", jobs)
+    check("run: a second run finds no new jobs", "no new jobs" in out, out[-200:])
+
+
 def main():
     want = sys.argv[1:]
     if not os.path.exists(os.path.join(FIX, "extra", "ref_stack.mp4")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     shutil.rmtree(OUTPUT, ignore_errors=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("run", case_run)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

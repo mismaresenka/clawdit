@@ -11,6 +11,8 @@ Recreates viral reference reels from the model's raw takes.
 - `output/`: every job's finished video and its `_review.mp4` comparison, all in this one folder and
   nothing else (user's rule). Never leave working files in `jobs/<name>/`, `inbox/` or `output/`.
 - `pipeline/`: the scripts. `pipeline/tests/run_tests.py` is the regression suite.
+- `pipeline/run.py`: requests (or the inbox) to verified videos in one command, with a summary of what to
+  look at. `pipeline/studio.py login` signs in again with the emailed code when the session expires.
 - Studio site (studio.elevatedlife.management): `pipeline/studio.py pull` downloads the assigned requests
   as jobs (with the brief's exact captions); `pipeline/studio.py push` uploads approved videos. A request
   with several raw clips must have its extra files archived first, leaving one, before the upload
