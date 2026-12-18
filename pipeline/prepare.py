@@ -137,7 +137,8 @@ def font_sheet(c, out_png, width=900):
         spec = next((f for f in FONTS if f["name"] == name), None)
         if not spec: continue
         png = out_png + ".tmp.png"; render_caption(c["text"], st, 1, png, font=spec)
-        im = Image.open(png); os.remove(png)
+        with Image.open(png) as f: im = f.convert("RGBA")   # read and close first: Windows can't delete an open file
+        os.remove(png)
         bg = Image.new("RGBA", im.size, (128, 128, 128, 255)); bg.alpha_composite(im); rows.append((bg.convert("RGB"), name))
     out = []
     for im, label in rows:

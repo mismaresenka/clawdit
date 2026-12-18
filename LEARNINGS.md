@@ -270,3 +270,12 @@ shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup
 - `studio.py login` keeps the browser open while the user reads the emailed code, because the site
   wants the code in the tab that requested it. The email comes from the argument, STUDIO_EMAIL, or a prompt
   (never stored in the repo).
+
+## Windows setup (2026-12-19, pipeline change)
+- **`prepare` failed on Windows with WinError 32 on `caption_00_fonts.png.tmp.png`**: the font sheet
+  deleted its temp PNG while Pillow still held it open (allowed on macOS/Linux, not on Windows).
+  Read and close the image before deleting it. *(prepare.py `font_sheet`; the existing suite
+  reproduces it on Windows: 6 tests failed before, 64/64 pass after)*
+- Windows install: FFmpeg via winget, Tesseract in `C:\Program Files\Tesseract-OCR`,
+  `pip install -r requirements.txt`, then `python -m playwright install chromium` for `studio.py`
+  (not in the README's steps before).

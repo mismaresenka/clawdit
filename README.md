@@ -11,7 +11,7 @@ it meets a situation the pipeline can't handle yet.
    - Windows: `winget install Gyan.FFmpeg`, plus the Tesseract installer from UB Mannheim (found
      automatically in its default folder).
    - Linux: `sudo apt install ffmpeg tesseract-ocr`
-2. Run `pip install -r requirements.txt`
+2. Run `pip install -r requirements.txt`, then `python -m playwright install chromium` (for the studio site)
 3. Set your browser's download folder to `reel-studio/inbox`, or move files there; don't copy.
 4. Optional but recommended: run `git init && git add -A && git commit -m baseline`, so every
    pipeline improvement Claude makes can be undone.
