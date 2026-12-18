@@ -121,6 +121,13 @@ def main(out):
     ff("-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=3", "-i", os.path.join(tmp, "cap_stack.png"), "-filter_complex",
        "[0:v]drawbox=x=170:y=560:w=550:h=720:color=0x18120f:t=fill[b];[b][1:v]overlay=0:0,format=yuv420p",
        "-c:v", "libx264", os.path.join(d, "ref_stack.mp4"))
+    # ---- case_blur: 2 s of motion, then two 4-frame "shots" of a hand over the lens (flat colours), one move in the take
+    d = os.path.join(out, "case_blur"); os.makedirs(d, exist_ok=True)
+    ff("-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=2", "-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=0.1334,hue=h=270:s=0.4,boxblur=30",
+       "-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=0.1334,negate,hue=s=0.3,boxblur=30", "-f", "lavfi", "-i", "sine=frequency=700:duration=2.27",
+       "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0,format=yuv420p[v]", "-map", "[v]", "-map", "3:a",
+       "-c:v", "libx264", "-c:a", "aac", "-shortest", os.path.join(d, "ref_blur.full.creator-preview.mp4"))
+    ff("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(d, "d_blurtake.mov"))
     print("fixtures in", out)
 
 

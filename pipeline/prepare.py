@@ -99,8 +99,16 @@ def brief_texts(plan, A, sorted_from, notes):
     if not want: return
     from analyze_ref import brief_of, norm
     keys = [norm(t) for t in want]; keep, got = [], set()
+    # other quoted on-screen words the overlay section lists ('one word at a time: "palm oil", "sugar"')
+    sec = sorted_from.get("brief", ""); sec = sec[sec.find("[Text Overlay]"):].split("\n[", 1)[0] if "[Text Overlay]" in sec else ""
+    extra = [t for t in dict.fromkeys(re.findall(r'"([^"\n]{2,60})"', sec)) if norm(t) not in keys]
     for c in sorted(A["captions"], key=lambda c: c["start_frame"]):
         i = brief_of(c["text"], keys)
+        j = None if i is not None else brief_of(c["text"], [norm(t) for t in extra])
+        if j is not None:
+            keep.append(dict(id=c["id"], text=extra[j]))
+            notes.append("captions: %s %r (frames %d-%d) read as %r, a word the brief's overlay lists" % (c["id"], c["text"], c["start_frame"], c["end_frame"], extra[j]))
+            continue
         if i is None:
             notes.append("captions: %s %r (frames %d-%d) is not in the brief: left out (text burned into an insert, or OCR noise), CHECK"
                          % (c["id"], c["text"], c["start_frame"], c["end_frame"])); continue
@@ -204,13 +212,22 @@ def main(job):
     if studio: plan["studio"] = studio
     brief_texts(plan, A, studio, plan["notes"])
     used = {}                                  # raw take -> frame ranges already given to earlier shots
+    cont = None                                # (raw take, next frame) when the last shot was a plain trim of it
     span = lambda c_: (c_["source_in_frame"], c_.get("source_out_frame", c_["source_in_frame"] + (1 if c_["mode"] == "hold" else
                        s["frames"] - c_.get("pad_end", 0) - c_.get("pad_start", 0) - c_.get("timeline_trim_start", 0))))
     for s in A["shots"]:
         if s.get("picture", 1) < 0.6:          # a clip framed on black (game UI, other videos): never a full-frame take
-            plan["segments"].append(dict(shot=s["id"], source="reference"))
+            plan["segments"].append(dict(shot=s["id"], source="reference")); cont = None
             plan["notes"].append("%s (%s): AUTO reference - only %d%% of the frame is picture (framed on black), so it is an added clip"
                                  % (s["id"], s.get("kind", "video"), 100 * s["picture"])); continue
+        if cont and s["frames"] <= A["fps"] // 2:     # still or video: too short to tell apart
+            raw, end = cont; hi = align.take_range(work, raw, A["fps"])[1]
+            if end + s["frames"] <= hi:   # a few frames after a shot from a take: a cut inside one move (blur, a flash)
+                plan["segments"].append(dict(shot=s["id"], source=os.path.relpath(raw, work), mode="trim", source_in_frame=end))
+                plan["notes"].append("%s (%s): AUTO trim - continues the previous shot's take from frame %d: a shot this short "
+                                     "right after it is most likely a cut inside one move (motion blur, a flash), CHECK" % (s["id"], s.get("kind", "video"), end))
+                used.setdefault(raw, []).append((end, end + s["frames"])); cont = (raw, end + s["frames"]); continue
+        cont = None
         c = cands[s["id"]]["candidates"]
         free = [c_ for c_ in c if not any(a < span(c_)[1] and span(c_)[0] < b for a, b in used.get(c_["raw"], []))]
         top = free[0] if free else None
@@ -218,6 +235,7 @@ def main(job):
         if not free and c: top = c[0]
         if top and top.get("quality") != "weak" and not reused:
             used.setdefault(top["raw"], []).append(span(top))
+            if top["mode"] == "trim" and not top.get("pad_end") and not s.get("fade_out"): cont = (top["raw"], span(top)[1])
             seg = dict(shot=s["id"], source=os.path.relpath(top["raw"], work), mode=top["mode"], source_in_frame=top["source_in_frame"])
             for k in ("source_out_frame", "pad_end", "pad_start"):
                 if k in top: seg[k] = top[k]

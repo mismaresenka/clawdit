@@ -48,17 +48,23 @@ def faces(work, path):
 def take_range(work, path, fps):
     """(start, end, why) of the take without behind-the-scenes frames (frames.usable_range). When the
     reference itself opens without her face (a door, a walk-in), the take may open that way too: that
-    much of its faceless start is performance, not setup."""
+    much of its faceless start is performance, not setup. Likewise at the end: when the reference itself
+    ends with her walking up to the lens (a slap at the camera), that much of the take's walk-up is kept."""
     import frames as fr
     fh, fy = faces(work, path)
     lo, hi, why = fr.usable_range(fh, fy, fps, subj=raw_motion(work, path)[0])
     a = os.path.join(work, "ref_analysis.json")
-    if lo and os.path.exists(a):
+    if (lo or hi < len(fh)) and os.path.exists(a):
         ref = json.load(open(a, encoding="utf-8"))["reference"]
-        lead = fr.usable_range(*faces(work, ref), fps)[0] if os.path.exists(ref) else 0
-        if lead:
+        rh, ry = faces(work, ref) if os.path.exists(ref) else (np.array([]), np.array([]))
+        lead, rend, _ = fr.usable_range(rh, ry, fps) if len(rh) else (0, 0, None)
+        tail = len(rh) - rend
+        if lo and lead:
             lo = max(0, lo - lead)
             why = "%s; the reference also opens without her face for %d frames, so the take may too (from frame %d)" % (why, lead, lo)
+        if hi < len(fh) and tail > 0:
+            hi = min(len(fh), hi + tail)
+            why = "%s; the reference also ends walking up to the camera for its last %d frames, so the take may too (to frame %d)" % (why, tail, hi)
     return lo, hi, why
 
 

@@ -125,11 +125,12 @@ def brief_captions(text):
 
 
 def pull(pg, inbox="inbox", jobs="jobs"):
-    have = {os.path.basename(p).split(".")[0] for p in glob.glob(os.path.join(jobs, "*", "d_*")) + glob.glob(os.path.join(inbox, "d_*"))}
+    # only sorted jobs count: raws left in the inbox by an interrupted pull must be grouped again
+    have = {os.path.basename(p).split(".")[0] for p in glob.glob(os.path.join(jobs, "*", "d_*"))}
     groups, used = [], set()
     for title in editing_titles(pg):
         pg.goto(SITE + "/pipeline", wait_until="networkidle"); pg.wait_for_timeout(1500)
-        pg.get_by_role("button", name=re.compile(re.escape(title))).first.click(); pg.wait_for_timeout(2500)
+        pg.get_by_role("button", name=title).first.click(); pg.wait_for_timeout(2500)
         files = pg.get_by_role("button", name=re.compile(r"^Open file \d+")).count()
         text = pg.inner_text("body"); urls = {}
         for k in range(1, files + 1):
@@ -160,6 +161,7 @@ def pull(pg, inbox="inbox", jobs="jobs"):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")    # caption text (emoji) must not crash a cp1252 console
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd not in ("login", "pull", "push") or (cmd == "push" and len(sys.argv) < 3): sys.exit(__doc__)
     if cmd == "push":

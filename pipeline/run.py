@@ -17,7 +17,8 @@ FLAG = ("CHECK", "probably an insert", "weak")       # draft notes that mean "a 
 
 
 def step(script, *args):
-    r = subprocess.run([sys.executable, os.path.join(HERE, script), *args], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(HERE, script), *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"))  # captions hold emoji
     return r.returncode, r.stdout + r.stderr
 
 
@@ -41,6 +42,7 @@ def make(d):
 
 
 def main():
+    sys.stdout.reconfigure(errors="replace")    # caption text must not crash a cp1252 console
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-pull", action="store_true"); ap.add_argument("--inbox", default="inbox"); ap.add_argument("--jobs", default="jobs")
     a = ap.parse_args()

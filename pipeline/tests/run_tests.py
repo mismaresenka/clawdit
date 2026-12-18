@@ -195,6 +195,21 @@ def case_letterbox():
         a = np.array(Image.open(out))[..., 3] > 0
         edges = a[:2].sum() + a[-2:].sum() + a[:, :2].sum() + a[:, -2:].sum()
         check("letterbox: restacked caption fits its block (%d lines)" % (t.count("\n") + 1), edges == 0, "%d edge pixels" % edges)
+    # 2026-12-19 job 698d09: the reference insert keeps its own burned-in caption where the plan has none
+    r0, r1 = A["shots"][1]["start_frame"], cap["end_frame"]
+    part = [dict(id="extra", text=cap["text"], style=cap["style"], start_frame=r0, end_frame=(r0 + r1) // 2)]
+    render_verify("case_letterbox", dict(plan, captions=part), "burned_unplanned")
+
+
+def case_blur():
+    # 2026-12-19 job d4db56: 4-frame shots right after a shot from a take are a cut inside one move (hand over the lens)
+    d, A, P = job("case_blur")
+    if not A: return
+    segs = P["segments"]; info = [(s["shot"], s.get("source"), s.get("source_in_frame")) for s in segs]
+    ok = len(segs) >= 2 and all(s.get("source") == segs[0].get("source") != "reference" for s in segs) and \
+        all(b["source_in_frame"] == a["source_in_frame"] + sh["frames"] for a, b, sh in zip(segs, segs[1:], A["shots"]))
+    check("blur: short shots continue the previous shot's take", ok, str(info))
+    if ok: render_verify("case_blur", P, "draft")
 
 
 def case_band():
@@ -251,6 +266,21 @@ def case_setup():
     fh[140:170] = np.linspace(0.10, 0.2, 30); fh[170:] = np.nan   # walks up to the phone to stop it
     lo, hi, why = fr.usable_range(fh, fy, 30)
     check("setup: head and tail setup frames are cut", 18 <= lo <= 40 and 120 <= hi <= 140, "%d-%d %s" % (lo, hi, why))
+    # 2026-12-19 job d4db56: the reference itself ends with her walking up to the lens, so the take's walk-up is the act
+    import align, tempfile
+    d = tempfile.mkdtemp(); ref, take = os.path.join(d, "ref.mp4"), os.path.join(d, "take.mov")
+    for p in (ref, take): open(p, "w").close()
+    json.dump(dict(reference=ref), open(os.path.join(d, "ref_analysis.json"), "w"))
+    rh = np.full(150, 0.10); rh[110:] = np.linspace(0.10, 0.3, 40)          # reference: last 40 frames walk up
+    tracks = {ref: (rh, np.full(150, 0.3)), take: (fh, fy)}
+    old = align.faces, align.raw_motion
+    align.faces = lambda w, p: tracks[p]; align.raw_motion = lambda w, p: (None, None)
+    try:
+        lo2, hi2, why2 = align.take_range(d, take, 30)
+        tracks[ref] = (np.full(150, 0.10), np.full(150, 0.3)); lo3, hi3, _ = align.take_range(d, take, 30)
+    finally:
+        align.faces, align.raw_motion = old; shutil.rmtree(d, ignore_errors=True)
+    check("setup: a walk-up the reference ends with too is kept", hi2 > hi + 25 and hi3 == hi, "%d -> %d (%s); plain reference %d" % (hi, hi2, why2, hi3))
     lo, hi, why = fr.usable_range(np.full(N, 0.1), np.full(N, 0.3), 30)
     check("setup: a take with no setup keeps every frame", (lo, hi) == (0, N), "%d-%d" % (lo, hi))
     lo, hi, why = fr.usable_range(np.full(N, np.nan), np.full(N, np.nan), 30)
@@ -272,6 +302,15 @@ def case_brief():
           str(studio.brief_captions(t)))
     t = '[Text Overlay]\nExact English audience copy: "He asked for pics :(((" and an emoji in the middle. Keep it."\nShow'
     check("brief: single caption ends before where it goes", studio.brief_captions(t) == ["He asked for pics :((("], str(studio.brief_captions(t)))
+    # 2026-12-19 job d1c5c0: words popping up under the main caption are listed in quotes in the overlay section
+    b = ('[Text Overlay]\nExact English audience copy: "when the ingredients include:" at the top. Under it, one word at a time: '
+         '"palm oil", "microplastics", "uranium-238", then "sugar". The last word stays."\nShow.\n\n[How to Shoot]\nSay "hi" here')
+    cap = lambda i, t, s: dict(id="cap%02d" % i, text=t, start_frame=s, end_frame=s + 30)
+    plan, notes = {}, []
+    pr.brief_texts(plan, dict(captions=[cap(1, "palm oil", 0), cap(2, "ten aff I", 20), cap(3, "uranium-2338", 40), cap(4, "WSS", 60), cap(5, "hi", 70)]),
+                   dict(captions=["when the ingredients include:"], brief=b), notes)
+    got = [c["text"] for c in plan["captions"]]
+    check("brief: quoted overlay words kept with the brief's spelling, noise left out", got == ["palm oil", "uranium-238"], str(got))
     # measured line widths and matched fonts of real references (2026-12-17 jobs 6bbeed, 96f68e, 0a45d6)
     for text, widths, font, want in [
             ("when I walk in on him cheating, but it's with a guy", [478, 373, 231], "Inter SemiBold", "when I walk in on him\ncheating, but it's\nwith a guy"),
@@ -312,11 +351,11 @@ def case_run():
 
 def main():
     want = sys.argv[1:]
-    if not os.path.exists(os.path.join(FIX, "extra", "ref_stack.mp4")):
+    if not os.path.exists(os.path.join(FIX, "case_blur", "d_blurtake.mov")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     shutil.rmtree(OUTPUT, ignore_errors=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("run", case_run)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("blur", case_blur), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("run", case_run)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

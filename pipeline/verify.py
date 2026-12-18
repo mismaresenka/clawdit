@@ -207,6 +207,9 @@ def main(plan_path):
         expect = np.zeros(len(on), bool); expect[s:en] = True
         care = np.ones(len(on), bool)
         for a_, b_ in c.get("burned_in", []): care[a_:b_] = False; expect[a_:b_] = False
+        # outside its planned frames, text over reference frames is the reference's own burned-in text (checked with its segment)
+        for seg in R["segments"]:
+            if seg["mode"] == "reference": care[seg["pos"]:seg["pos"] + seg["n"]] &= expect[seg["pos"]:seg["pos"] + seg["n"]]
         bad = np.where((on != expect) & care)[0]
         if not expect.any() and not len(bad):
             check("caption '%s'" % c["text"][:24].replace("\n", " / "), True,

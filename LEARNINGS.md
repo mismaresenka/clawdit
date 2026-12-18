@@ -18,8 +18,25 @@ add new gaps, delete closed ones. A gap seen in two or more jobs is next in line
   Fix idea if it repeats: when the reference opens without her face, start the first shot's window at
   the take's earliest usable frame.
 - **Draft calls a performed shot an "insert"** when its take frames were already given to another shot
-  (2 of 3 jobs). Workaround: choose windows by gesture from the frame grids. Fix idea: assign windows
-  to all performed shots together, in order, instead of first come first served.
+  (2 of 3 jobs; again in d4db56). Partly fixed: shots of half a second or less right after a shot drafted
+  from a take now continue that take *(prepare draft, "continues the previous shot's take")*. Still open
+  for longer shots, and the first shot's window isn't moved to make room for the short ones (d4db56: 49
+  drafted, 42/38 needed). Fix idea: assign windows to all performed shots together, in order.
+- **Stills picker favours eyes-up frames** (d191ed): it scores open, visible eyes, so a reference still of
+  her looking down at the phone got eye-roll candidates only. Workaround: pick from the take grid by pose.
+  Fix idea if it repeats: score head pitch against the reference still's.
+- **OCR mismeasures one line of a multi-line caption** (cc2e84: line 2 read as 'he gave me', lost 'his
+  jacket' over the dark jacket): the width-matched line breaks and the per-line placement both follow
+  it. Workaround: set the text's line breaks by eye, and drop `style.lines` with a `center` so it's drawn
+  as one centred block.
+- **Caption missed on busy footage** (698d09: cream serif over a red hoodie, OCR found only 'going' for
+  1 s, colours inverted): the draft draws the whole sentence in that tiny box. Workaround: write the
+  style by hand (measure colour and block on a reference frame), start/end over the whole shot.
+- **Reference ends with her walking past the camera, the take with her walking up to it** (cc2e84):
+  verify reads the walk-up as stopping the recording, so the cut ends as the jacket drops, without the
+  2 s walk-off. Only fixed when the reference's own ending measures as a walk-up (see below).
+- **Briefs whose overlay copy is a description** ('"Three short lines …: him: "…" / me: … / him: "…".
+  Keep them on…"', d191ed): the parser finds no captions and the draft uses OCR. Read the crops.
 - **Font auto-match picks too heavy a weight** (2 of 3 jobs): Open Sans Bold for a medium sans.
   Workaround: compare candidates side by side and set `font` with `axes` (variable weight). Fix idea:
   match weight by stroke width as a second step.
@@ -279,3 +296,27 @@ shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup
 - Windows install: FFmpeg via winget, Tesseract in `C:\Program Files\Tesseract-OCR`,
   `pip install -r requirements.txt`, then `python -m playwright install chromium` for `studio.py`
   (not in the README's steps before).
+
+## Five studio requests (2026-12-19, jobs d1c5c0, cc2e84, d4db56, d191ed, 698d09; pipeline changes)
+- **Windows console**: `studio.py pull` crashed printing an emoji title (cp1252), and a rerun then skipped
+  the requests already downloaded (raws in `inbox/` counted as pulled) without grouping them. Now:
+  stdout never crashes on emoji, run.py's children print UTF-8, and only sorted jobs count as pulled.
+  A title with `'` and `/` broke Playwright's regex locator: plain-string name match. *(studio.py, run.py)*
+- **Words popping up one at a time under the main caption** (d1c5c0: "palm oil", "microplastics", …
+  "sugar", listed in quotes in the brief's overlay section) were dropped as "not in the brief": an OCR
+  caption that matches another quoted string in `[Text Overlay]` is now kept with the brief's spelling;
+  noise ('WSS') still isn't. *(prepare.brief_texts)*
+- **Reference insert keeps its own burned-in caption where the plan has none** (698d09: "me after
+  eating" read as two entries with an OCR gap between): verify called the reference's own text an
+  unplanned caption. Outside a caption's planned frames, text over reference frames is now left to the
+  segment check. *(verify caption check)*
+- **Slap into the lens at the end** (d4db56): the reference cuts at 6.0 and 6.13 s are motion blur from her
+  hand, not new shots: the whole thing is one move, from one take. When the reference itself ends with
+  her walking up to the lens, as many frames of the take's walk-up are kept *(align.take_range)*, and
+  the 4-frame blur shots continue the previous shot's take *(prepare draft)*.
+- **Still frame chosen by eye** (d191ed): hold frames 63/64 are near-identical (she barely moves), so the
+  segment check found the neighbour best at 64; 63 passes. Pick a frame in a still stretch.
+- **Added clips from the reference** (cash counting framed on black; dancing dolls) were drafted as
+  `reference` automatically, as the briefs ask ("not filmed by you").
+- Speed: the slow part was by-eye work the draft didn't do (5 jobs, ~25 overrides). Windows: ffmpeg
+  `drawtext` has no font here, so frame numbers on ad-hoc grids don't work; use the job's sheets.
