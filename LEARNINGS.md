@@ -320,3 +320,15 @@ shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup
   `reference` automatically, as the briefs ask ("not filmed by you").
 - Speed: the slow part was by-eye work the draft didn't do (5 jobs, ~25 overrides). Windows: ffmpeg
   `drawtext` has no font here, so frame numbers on ad-hoc grids don't work; use the job's sheets.
+- **User feedback on the first delivery (2026-12-19):**
+  - *Unwanted text at the bottom for a moment* (d1c5c0, 2.1-2.4 s): OCR read something at the bottom as
+    'ey Ii', and its letters all occur in the brief's caption, so it was drawn as a second, tiny copy of
+    the main caption. Now a reading that overlaps in time with a whole reading of the same brief caption
+    is left out with a CHECK note (two rows of one caption, neither whole, both stay). *(prepare.brief_texts)*
+  - *Use the raw clip, not one held frame* (d191ed): the reference shot was a still photo, but the user
+    prefers the take playing as video when it performs the action the brief describes. Draft still holds
+    a frame for still shots; override to `trim` with a window covering the brief's action. A candidate for
+    the draft's default if it comes up again.
+  - *A caption smaller than the others* (d191ed): captions given another caption's `style` are drawn to
+    that style's measured box (width and height), so a longer or 2-line text shrinks. When copying a
+    style, set `glyph_bbox` to this caption's own reference size (whole block, all lines).

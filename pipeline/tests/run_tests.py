@@ -311,6 +311,17 @@ def case_brief():
                    dict(captions=["when the ingredients include:"], brief=b), notes)
     got = [c["text"] for c in plan["captions"]]
     check("brief: quoted overlay words kept with the brief's spelling, noise left out", got == ["palm oil", "uranium-238"], str(got))
+    # same job: a misread at the bottom repeated the main caption for 9 frames while the real one was on screen
+    st = lambda w: dict(lines=[dict(glyph_bbox=[0, 0, w, 40])])
+    main_ = lambda i, t, s, e: dict(id="cap%02d" % i, text=t, start_frame=s, end_frame=e, style=st(400))
+    plan, notes = {}, []
+    pr.brief_texts(plan, dict(captions=[main_(0, "when the ingredients include:", 0, 344), main_(4, "ey Ii", 63, 72)]),
+                   dict(captions=["when the ingredients include:"], brief=b), notes)
+    check("brief: a misread beside a whole on-screen caption is left out", [c["id"] for c in plan["captions"]] == ["cap00"], str(plan["captions"]))
+    plan, notes = {}, []                     # two rows of one caption read as separate entries: both stay
+    pr.brief_texts(plan, dict(captions=[main_(0, "when he tells me not to raise", 0, 90), main_(1, "my voice at him instead", 0, 90)]),
+                   dict(captions=["when he tells me not to raise my voice at him instead"], brief=""), notes)
+    check("brief: rows of one caption are not duplicates", len(plan["captions"]) == 2, str(plan["captions"]))
     # measured line widths and matched fonts of real references (2026-12-17 jobs 6bbeed, 96f68e, 0a45d6)
     for text, widths, font, want in [
             ("when I walk in on him cheating, but it's with a guy", [478, 373, 231], "Inter SemiBold", "when I walk in on him\ncheating, but it's\nwith a guy"),

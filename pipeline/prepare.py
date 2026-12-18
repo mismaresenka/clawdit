@@ -97,7 +97,7 @@ def brief_texts(plan, A, sorted_from, notes):
     """Caption texts from the studio brief (exact copy) instead of OCR, when it lists one text per caption."""
     want = sorted_from.get("captions") or []
     if not want: return
-    from analyze_ref import brief_of, norm
+    from analyze_ref import brief_of, norm, covered
     keys = [norm(t) for t in want]; keep, got = [], set()
     # other quoted on-screen words the overlay section lists ('one word at a time: "palm oil", "sugar"')
     sec = sorted_from.get("brief", ""); sec = sec[sec.find("[Text Overlay]"):].split("\n[", 1)[0] if "[Text Overlay]" in sec else ""
@@ -112,8 +112,18 @@ def brief_texts(plan, A, sorted_from, notes):
         if i is None:
             notes.append("captions: %s %r (frames %d-%d) is not in the brief: left out (text burned into an insert, or OCR noise), CHECK"
                          % (c["id"], c["text"], c["start_frame"], c["end_frame"])); continue
-        keep.append(dict(id=c["id"], text=wrap_like(want[i], [l["glyph_bbox"][2] for l in c["style"]["lines"]], c["style"].get("font")))); got.add(i)
-    plan["captions"] = keep
+        # the same brief caption read twice at once (elsewhere on screen): one is a misread, keep the whole, longer reading
+        whole = covered(keys[i], norm(c["text"])) >= 0.6       # reads the whole caption, not one row of it
+        dup = next((k for k in keep if k.get("_i") == i and (k["_w"] or whole) and k["_s"] < c["end_frame"] and c["start_frame"] < k["_e"]), None)
+        if dup:   # once one reading holds the whole caption, another at the same time is redundant (rows of it are not whole)
+            short, long_ = sorted([dup, dict(id=c["id"], _s=c["start_frame"], _e=c["end_frame"], _w=whole)], key=lambda k: (k["_w"], k["_e"] - k["_s"]))
+            notes.append("captions: %s (frames %d-%d) repeats brief caption %r while %s shows it: left out (a misread elsewhere on screen), CHECK"
+                         % (short["id"], short["_s"], short["_e"], want[i], long_["id"]))
+            if short is dup: keep.remove(dup)
+            else: continue
+        keep.append(dict(id=c["id"], text=wrap_like(want[i], [l["glyph_bbox"][2] for l in c["style"]["lines"]], c["style"].get("font")),
+                         _i=i, _s=c["start_frame"], _e=c["end_frame"], _w=whole)); got.add(i)
+    plan["captions"] = [{k: v for k, v in c.items() if not k.startswith("_")} for c in keep]
     for i in sorted(set(range(len(want))) - got):
         notes.append("captions: brief caption %r was not found on screen by OCR: add it by hand, CHECK" % want[i])
     notes.append("captions: AUTO text from the studio brief (exact copy), line breaks matched to the reference's line widths")
