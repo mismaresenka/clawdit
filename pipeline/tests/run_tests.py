@@ -365,6 +365,18 @@ def case_run():
           and "FAIL" not in out and len(os.listdir(jobs)) == 1, out[-500:])
     code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox, "--jobs", jobs)
     check("run: a second run finds no new jobs", "no new jobs" in out, out[-200:])
+    # 2026-12-19: push found the video only through plan output.path, which caption-named plans don't set
+    sys.path.insert(0, PIPE); import studio
+    j = os.path.join(jobs, os.listdir(jobs)[0]); s = j + "_studio"; shutil.copytree(j, s)
+    os.rename(os.path.join(s, "d_trimtake.mov"), os.path.join(s, "d_abc123.mov"))
+    pp = os.path.join(s, ".work", "plan.json"); p = open(pp, encoding="utf-8").read().replace("d_trimtake", "d_abc123")
+    open(pp, "w", encoding="utf-8").write(p)
+    found = []
+    for _ in range(2):            # as run left it, then after clean.py (analysis gone, path pinned in the plan)
+        try: found.append(os.path.exists(studio.job_upload(s)[2]))
+        except (SystemExit, Exception) as e: found.append(repr(e))
+        if not found[1:]: sh(os.path.join(PIPE, "clean.py"), s)
+    check("studio: push finds the caption-named video, before and after clean", found == [True, True], str(found))
 
 
 def main():

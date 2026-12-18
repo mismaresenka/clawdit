@@ -333,3 +333,7 @@ shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup
   - *A caption smaller than the others* (d191ed): captions given another caption's `style` are drawn to
     that style's measured box (width and height), so a longer or 2-line text shrinks. When copying a
     style, set `glyph_bbox` to this caption's own reference size (whole block, all lines).
+- **Push failed before uploading anything** (2026-12-19, all five jobs): `studio.py push` read the video
+  only from `output.path`, which plans named from their captions don't set (verify and clean already
+  used render's `output_path`). Now push uses `output_path` too; after clean.py the path is pinned in
+  plan.json. Two-clip requests archived their extra file as expected. *(studio.job_upload)*

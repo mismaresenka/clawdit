@@ -26,7 +26,9 @@ def job_upload(job):
     if not ids: sys.exit("%s: no raw clip named d_<id>.* (not a studio request)" % job)
     use = {i: sum(1 for g in plan["segments"] if i in g.get("source", "")) for i in ids}
     keep = max(ids, key=lambda i: (use[i], -ids.index(i)))
-    video = os.path.normpath(os.path.join(work, plan["output"]["path"]))
+    from render import output_path      # the same name render, verify and clean use (plan path or caption-named)
+    a = os.path.join(work, plan.get("analysis", "ref_analysis.json"))   # gone after clean.py: the plan's texts name it then
+    video = os.path.normpath(output_path(plan, json.load(open(a, encoding="utf-8")) if os.path.exists(a) else dict(captions=[]), work))
     if not os.path.exists(video): sys.exit("%s: finished video missing: %s" % (job, video))
     return keep, [i for i in ids if i != keep], video
 
