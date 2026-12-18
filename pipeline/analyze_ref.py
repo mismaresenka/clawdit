@@ -13,7 +13,7 @@ from motion import probe, motion_curve
 from textfind import find_text
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 13     # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 14     # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 CUT_SOFT_HIST = 0.15      # a cut between shots with the same colours: some colour change ...
@@ -21,6 +21,8 @@ CUT_SOFT_DIFF = 20        # ... and the whole picture changes at once (mean grey
 GAP_FRAMES = 30           # a caption may go unread for up to 1 s and still be one caption
 SNAP_FRAMES = 6           # caption starts/ends this close to a cut are snapped onto it
 STILL_DIFF = 0.5          # 95th-percentile frame difference (grey levels, 160 px) below which a shot is a still photo
+STILL_DRIFT = 2.0         # ...and its frames stay within this of its first (75th percentile, so a caption popping in
+                          # doesn't count): a person barely moving drifts (6.0 seen), a photo only shows noise (~0.1)
 
 
 def letterbox(path, p):
@@ -357,6 +359,7 @@ def analyze(path, out_dir, texts=()):
 
     # ---- one pass: cuts, frame differences, OCR samples (frames with text kept, JPEG-compressed)
     prev_hist, prev_small, hdist, diffs, samples, kept, lum = None, None, [0.0], [], [], {}, []
+    greys = {}                  # every 3rd frame, small grey: how far a shot drifts from its first frame
     workers = os.cpu_count() or 4; pool = ThreadPoolExecutor(workers); pending = deque()
     def collect():
         fi, fut, jpg = pending.popleft(); hits = fut.result()
@@ -375,6 +378,7 @@ def analyze(path, out_dir, texts=()):
         else:
             diffs.append(0.0)
         prev_hist, prev_small = hist, gs
+        if n % 3 == 0: greys[n] = gs.astype(np.uint8)
         if n % SAMPLE_EVERY == 0:   # OCR runs on all cores; results are collected in frame order
             pending.append((n, pool.submit(find_text, f), cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 95])[1]))
             while len(pending) > 3 * workers: collect()
@@ -490,9 +494,13 @@ def analyze(path, out_dir, texts=()):
     for i, (a, b) in enumerate(zip(bounds, bounds[1:])):
         inner = diffs[a + 1:b] if b - a > 2 else diffs[a:b]
         p95 = float(np.percentile(inner, 95)) if len(inner) else 0.0
+        g = [greys[k] for k in sorted(greys) if a < k < b - 1]
+        drift = max((float(np.percentile(np.abs(x.astype(np.float32) - g[0]), 75)) for x in g[1:]), default=0.0)
         shots.append(dict(id="shot%02d" % i, start_frame=a, end_frame=b, frames=b - a,
                           start_s=round(a / fps, 3), end_s=round(b / fps, 3),
-                          kind="still" if p95 < STILL_DIFF else "video", motion_p95=round(p95, 3)))
+                          kind="still" if p95 < STILL_DIFF and drift < STILL_DRIFT else "video", motion_p95=round(p95, 3), drift_p75=round(drift, 2)))
+        if p95 < STILL_DIFF and 0.5 * STILL_DRIFT <= drift < 1.5 * STILL_DRIFT:
+            shots[-1]["kind_note"] = "near the still/video threshold (drift %.2f vs %.1f): check by eye, CHECK" % (drift, STILL_DRIFT)
         fo, fi_ = fade_to_black(lum, a, b)
         if fo: shots[-1]["fade_out"] = dict(frames=fo, color=[0, 0, 0])
         if fi_: shots[-1]["fade_in"] = dict(frames=fi_, color=[0, 0, 0])

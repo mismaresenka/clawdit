@@ -84,10 +84,17 @@ def case_trim():
 
 
 def case_still():
+    sys.path.insert(0, PIPE)
     d, A, P = job("case_still")
     if not A: return
     kinds = [s["kind"] for s in A["shots"]]
     check("still: shots = still photo + video", kinds == ["still", "video"], str([(s["id"], s["kind"], s["frames"]) for s in A["shots"]]))
+    # 2026-12-19 job d191ed: a person barely moving (frame differences under STILL_DIFF) was taken for a photo
+    import analyze_ref
+    out = os.path.join(WORK, "slowdrift"); shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
+    B = analyze_ref.analyze(os.path.join(FIX, "extra", "ref_slowdrift.mp4"), out)
+    check("still: barely moving but drifting is video", [s["kind"] for s in B["shots"]] == ["video"],
+          str([(s["kind"], s["motion_p95"], s.get("drift_p75")) for s in B["shots"]]))
     c = A["captions"]
     multi = [x for x in c if "\n" in x["text"]]
     check("still: two-line caption is one block", len(multi) == 1 and similar(multi[0]["text"], "Soon I will finally wear a white dress") > 0.8,
@@ -362,7 +369,7 @@ def case_run():
 
 def main():
     want = sys.argv[1:]
-    if not os.path.exists(os.path.join(FIX, "case_blur", "d_blurtake.mov")):
+    if not os.path.exists(os.path.join(FIX, "extra", "ref_slowdrift.mp4")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     shutil.rmtree(OUTPUT, ignore_errors=True)
     t = time.time()

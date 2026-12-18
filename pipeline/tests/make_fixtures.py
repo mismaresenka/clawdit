@@ -121,6 +121,11 @@ def main(out):
     ff("-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=3", "-i", os.path.join(tmp, "cap_stack.png"), "-filter_complex",
        "[0:v]drawbox=x=170:y=560:w=550:h=720:color=0x18120f:t=fill[b];[b][1:v]overlay=0:0,format=yuv420p",
        "-c:v", "libx264", os.path.join(d, "ref_stack.mp4"))
+    # ---- extra/ref_slowdrift: 5 s of a photo slowly turning into a shifted copy of itself: tiny change per
+    # frame (like a person barely moving), large change over the shot - video, not a still photo
+    ff("-loop", "1", "-r", "30", "-t", "5", "-i", os.path.join(tmp, "photo.png"), "-loop", "1", "-r", "30", "-t", "5", "-i", os.path.join(tmp, "photo.png"),
+       "-filter_complex", "[1:v]crop=700:1260:20:20,scale=720:1280[b];[0:v][b]blend=all_expr='A*(1-T/5)+B*(T/5)',format=yuv420p",
+       "-c:v", "libx264", os.path.join(out, "extra", "ref_slowdrift.mp4"))
     # ---- case_blur: 2 s of motion, then two 4-frame "shots" of a hand over the lens (flat colours), one move in the take
     d = os.path.join(out, "case_blur"); os.makedirs(d, exist_ok=True)
     ff("-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=2", "-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30:d=0.1334,hue=h=270:s=0.4,boxblur=30",

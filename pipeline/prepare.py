@@ -226,6 +226,7 @@ def main(job):
     span = lambda c_: (c_["source_in_frame"], c_.get("source_out_frame", c_["source_in_frame"] + (1 if c_["mode"] == "hold" else
                        s["frames"] - c_.get("pad_end", 0) - c_.get("pad_start", 0) - c_.get("timeline_trim_start", 0))))
     for s in A["shots"]:
+        if s.get("kind_note"): plan["notes"].append("%s (%s): %s" % (s["id"], s["kind"], s["kind_note"]))
         if s.get("picture", 1) < 0.6:          # a clip framed on black (game UI, other videos): never a full-frame take
             plan["segments"].append(dict(shot=s["id"], source="reference")); cont = None
             plan["notes"].append("%s (%s): AUTO reference - only %d%% of the frame is picture (framed on black), so it is an added clip"

@@ -22,9 +22,9 @@ add new gaps, delete closed ones. A gap seen in two or more jobs is next in line
   from a take now continue that take *(prepare draft, "continues the previous shot's take")*. Still open
   for longer shots, and the first shot's window isn't moved to make room for the short ones (d4db56: 49
   drafted, 42/38 needed). Fix idea: assign windows to all performed shots together, in order.
-- **Stills picker favours eyes-up frames** (d191ed): it scores open, visible eyes, so a reference still of
-  her looking down at the phone got eye-roll candidates only. Workaround: pick from the take grid by pose.
-  Fix idea if it repeats: score head pitch against the reference still's.
+- **Stills picker favours eyes-up frames** (seen on d191ed, which turned out not to be a still): it scores
+  open, visible eyes, so a looking-down pose gets eye-roll candidates. Workaround: pick by pose from the
+  take grid. Fix idea if a real still repeats it: score head pitch against the reference's.
 - **OCR mismeasures one line of a multi-line caption** (cc2e84: line 2 read as 'he gave me', lost 'his
   jacket' over the dark jacket): the width-matched line breaks and the per-line placement both follow
   it. Workaround: set the text's line breaks by eye, and drop `style.lines` with a `center` so it's drawn
@@ -325,10 +325,11 @@ shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup
     'ey Ii', and its letters all occur in the brief's caption, so it was drawn as a second, tiny copy of
     the main caption. Now a reading that overlaps in time with a whole reading of the same brief caption
     is left out with a CHECK note (two rows of one caption, neither whole, both stay). *(prepare.brief_texts)*
-  - *Use the raw clip, not one held frame* (d191ed): the reference shot was a still photo, but the user
-    prefers the take playing as video when it performs the action the brief describes. Draft still holds
-    a frame for still shots; override to `trim` with a window covering the brief's action. A candidate for
-    the draft's default if it comes up again.
+  - *The Christmas reference wasn't a still photo* (d191ed): she barely moves, so frame-to-frame
+    difference (95th pct 0.48) fell under STILL_DIFF 0.5 and the draft held one frame. A shot is now a
+    still only if its frames also stay close to its first one (75th-percentile drift under 2.0; this shot
+    drifted 6.0, a real photo ~0.1); near the threshold the draft says CHECK. *(analyze_ref STILL_DRIFT,
+    analysis v14)* Lesson: a low motion number is not a photo; look at the shot before holding a frame.
   - *A caption smaller than the others* (d191ed): captions given another caption's `style` are drawn to
     that style's measured box (width and height), so a longer or 2-line text shrinks. When copying a
     style, set `glyph_bbox` to this caption's own reference size (whole block, all lines).

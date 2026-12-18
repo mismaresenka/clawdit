@@ -74,7 +74,8 @@ next to the user's media or videos.
      `"source": "reference"`.
    - Video shot: `<shot>_cand<N>.png` shows the reference (top) against what each candidate would
      show (bottom). Pick by action match. The score is only a hint.
-   - Still photo: `<shot>_stills.png` shows the reference and the best frames. Pick the frame
+   - Still photo: first confirm it really is frozen: compare the reference's first and last frames of the shot
+     (a person barely moving can pass as a still; then it is a video shot, use `trim`). `<shot>_stills.png` shows the reference and the best frames. Pick the frame
      whose pose and expression match best, with eyes open and no blur. Never pick a blink or a
      half-turn.
 4. **Captions.** For studio requests the draft already has the brief's exact text (line breaks matched
