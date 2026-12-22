@@ -435,7 +435,8 @@ whole reference to its own audio: only the captions and the real meme are missin
   with no cut" and told the user so; it was sent back ("re edit", our cut attached) and resubmitted as a
   revision. Lessons: a bulk submit is confirmed by the "Submitted for final review" notice, not by re-opening the
   file *(studio.push)*; before telling the user what happened on the site, check the job's upload_before/after.png.
-  "Cut · sent 8 hours ago" on Submitted is NOT an upload time (fresh uploads show it too).
+  "Cut · sent 8 hours ago" on Submitted showed even for minutes-old uploads: likely the site's clock shifted by
+  our UTC+8 offset, not a real age. push now records "submitted" before its after-checks.
 - **pull listed "edit saved" as a request**: a file button ("Open file 1 · edit saved") passed the title filter.
   Requests are only cards showing "N files · M saved edits". *(studio.request_titles)*
 - **A request sent back with "What to change"** (d4db56: "change font color"): its "original source" is then our own
