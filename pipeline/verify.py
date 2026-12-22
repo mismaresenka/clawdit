@@ -77,7 +77,7 @@ def main(plan_path):
     if 0 < len(O) < need:   # a short output already fails "frame count": pad it so the segment checks report instead of crashing
         O = np.concatenate([O, np.repeat(O[-1:], need - len(O), axis=0)])
     mask = np.ones((h, w), bool)
-    for c in R["captions"]:
+    for c in R["captions"] + R.get("lifts", []):
         x, y, bw, bh = c["box"]
         mask[max(0, int(y / H * h) - 1):int((y + bh) / H * h) + 2, max(0, int(x / W * w) - 1):int((x + bw) / W * w) + 2] = False
 
@@ -227,6 +227,19 @@ def main(plan_path):
         if len(bad): detail += "; mismatched frames: %s" % ([int(b) for b in bad[:8]] + (["..."] if len(bad) > 8 else []))
         if c.get("burned_in"): detail += "; reference frames %s keep their own burned-in caption" % c["burned_in"]
         check("caption '%s'" % c["text"][:24].replace("\n", " / "), not len(bad), detail)
+
+    # text lifted from the reference: its solid pixels are on screen in its frames (every 5th frame checked)
+    cap_ = cv2.VideoCapture(out_path)
+    for L in R.get("lifts", []):
+        (s, en), (ra, _), (x, y, bw, bh) = L["frames"], L["ref_frames"], L["box"]; diffs = []
+        for i in range(s, en, 5):
+            im = cv2.imread(os.path.join(L["dir"], "%05d.png" % (ra + i - s)), cv2.IMREAD_UNCHANGED)
+            cap_.set(cv2.CAP_PROP_POS_FRAMES, i); ok, f = cap_.read()
+            solid = cv2.erode((im[..., 3] > 250).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+            if not ok or not solid.any(): continue
+            diffs.append(float(np.abs(f[y:y + bh, x:x + bw][solid].astype(np.float32) - im[..., :3][solid]).mean()))
+        check("lifted reference text frames %d-%d" % (s, en), bool(diffs) and max(diffs) < 28,
+              "pixel diff max %.0f over %d sampled frames" % (max(diffs) if diffs else 255, len(diffs)))
 
     # side-by-side review video
     review = os.path.splitext(out_path)[0] + "_review.mp4"

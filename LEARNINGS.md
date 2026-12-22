@@ -399,11 +399,18 @@ whole reference to its own audio: only the captions and the real meme are missin
   (a bigger offset is a deliberate stagger). *(caption.centred; test case_colour)*
 - **OCR text errors keep coming in every job** (`askingISanta`, `melgetting formy`, a phantom "do you" second
   reading, split box captions). Reading the crops stays with the agent; 7 of 10 jobs needed a text fix.
-- **ref_14 (closest alternative)**: the header is typed out letter by letter, arc-warped, cream with red/green 3D
-  shadows and ornament stickers. Drawn straight and static (Fraunces Black, dark outline) where the reference
-  shows it. The 15 lyric captions (one word group at a time, Montserrat Bold) were timed by hand from the text
-  band, since OCR missed "SNOW AND THE" and "NICE". To make it exact: lift the header from the reference (its
-  outline mask plus the enclosed fill) like `paste_reference`, and a band-change detector for lyric captions.
+- **ref_14 header: typed out, arc-warped, 3D shadows, ornament stickers** -> lifted from the reference (user approved):
+  plan-level `lift_reference` [{frames, bbox}] cuts the text out of each reference frame and overlays it at the same
+  place. Mask: light letter cores (V>225, S<70, no specks) + dark outline / coloured shadow within 7 px of them +
+  small compact coloured stickers. The reference's background was a plain grey ceiling (V~150), so it separated
+  cleanly; keep the bbox to the text rows (a white cabinet below lifted too). Limits: letter counters are see-through,
+  a letter fading in is lifted half-transparent, a light wall behind the text would lift. verify checks the lifted
+  pixels are on screen (diff 15 of 28 on ref_14). *(caption.lift_mask, render, verify; tests case_trim/lift,
+  "lift: cream text...")* The 15 lyric captions were timed by hand from the text band (OCR missed 2): a band-change
+  detector for one-phrase-at-a-time lyrics would make that automatic.
+- **Faceless meme detection by scene colour doesn't work yet**: shot-to-first-shot colour distance (Bhattacharyya,
+  HSV 32x32) was 0.37-0.52 for her own outfit changes (ref_16) and 0.58 for the only meme (ref_12): no margin.
+  Faceless later shots stay CHECK; calibrate again once more memes have come in.
 - **Emoji drawn by Segoe on Windows** (😩 ref_13, ✨ ref_20) look different from Apple's in the reference.
   `paste_reference` can copy them when it matters.
 - **Slow**: 10 jobs took 6m24s in run.py; most of the remaining time was by-hand caption fixes (ref_14 alone).

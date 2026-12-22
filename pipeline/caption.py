@@ -321,3 +321,28 @@ def anchor_box(ref_style):
     x0 = min(b[0] for b in boxes); y0 = min(b[1] for b in boxes)
     x1 = max(b[0] + b[2] for b in boxes); y1 = max(b[1] + b[3] for b in boxes)
     return [x0, y0, x1 - x0, y1 - y0]
+
+
+def lift_mask(bgr):
+    """Alpha (0-255) of on-screen text in a reference crop, to lift it onto other footage as it is (typed-out,
+    warped, 3D-shadowed headers the font renderer can't draw): light letter cores (cream/white, low saturation)
+    plus the dark outline and coloured shadow pixels touching them. Assumes the text is lighter than what's
+    behind it. shortcut: counters inside letters stay transparent; a light background (a white wall) would lift."""
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV); s, v = hsv[..., 1], hsv[..., 2]
+    r = max(2, round(7 * bgr.shape[1] / 720))   # 7 px for a 720-wide crop
+    core = ((v > 225) & (s < 70)).astype(np.uint8)
+    num, lab, st, _ = cv2.connectedComponentsWithStats(core)
+    core = np.isin(lab, [j for j in range(1, num) if st[j, 4] >= 4 * r]).astype(np.uint8)   # specks of light are no letters
+    edge = (v < 85) | ((s > 110) & (v > 60))
+    near = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))).astype(bool)
+    m = ((core > 0) | (edge & near)).astype(np.uint8) * 255
+    # small compact coloured stickers (ornaments): the blob's box minus background-like greys
+    sat = ((s > 110) & (v > 60)).astype(np.uint8); num, lab, st, _ = cv2.connectedComponentsWithStats(sat)
+    plain = (s < 40) & (v > 120) & (v <= 225)
+    for j in range(1, num):
+        x, y, w, h, a = st[j]
+        if 2 * r <= a <= 30 * r * r and max(w, h) <= 2.5 * min(w, h):
+            y0, x0 = max(0, y - r // 2), max(0, x - r // 2)
+            box = m[y0:y + h + r // 2, x0:x + w + r // 2]; box[~plain[y0:y + h + r // 2, x0:x + w + r // 2]] = 255
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    return cv2.GaussianBlur(m, (3, 3), 0)

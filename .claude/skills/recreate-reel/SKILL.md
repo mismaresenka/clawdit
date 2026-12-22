@@ -149,7 +149,10 @@ Plan fields per segment: `shot`, `source` (a raw file relative to `.work/`, or `
 `mode` (`trim`, `hold` or `retime`), `source_in_frame`, `source_out_frame` (retime only),
 `pad_start`/`pad_end` (trim only), `reframe` `{x, y, zoom}`, and `interpolate: "blend"`
 (smoother slow motion).
-Plan level: `timeline` `{trim_start, trim_end}` and `notes`.
+Plan level: `timeline` `{trim_start, trim_end}`, `notes`, and `lift_reference`
+`[{"frames": [a, b], "bbox": [x, y, w, h]}]`: the reference's own text in bbox is cut out of each frame a..b-1 and
+laid over the same frames, for headers the font renderer can't draw (typed out, warped, 3D, stickers). Light text
+over a darker background only; keep bbox to the text rows and drop those captions from `captions`.
 Per caption: `id`, `text`, `font` (a bundled name or a path), `center` `[x, y]`, and
 `start_frame`/`end_frame`. For a new caption, add `style` too. `paste_reference`
 `[{"frame": F, "bbox": [x, y, w, h]}]` draws the reference's own pixels over the caption (reference

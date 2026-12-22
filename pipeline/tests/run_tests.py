@@ -72,6 +72,8 @@ def case_trim():
     want = cv2.resize(get_frame(A["reference"], 10)[box[1]:box[1] + box[3], box[0]:box[0] + box[2]], (round(box[2] * k), round(box[3] * k))).astype(float)
     at = lambda dx: float(np.abs(png[round(2 * k):round(2 * k) + want.shape[0], round(aw // 4 * k) + dx:round(aw // 4 * k) + dx + want.shape[1]] - want).mean())
     check("trim: paste_reference puts the reference's pixels at their place in the caption", at(0) < 4 and at(0) < at(8) - 4, "err %.1f in place, %.1f shifted 8 px" % (at(0), at(8)))
+    # the reference's own text lifted onto the take frame by frame (typed-out / warped headers)
+    render_verify("case_trim", dict(P, captions=[], lift_reference=[dict(frames=[10, 40], bbox=[ax - 4, ay - 4, aw + 8, ah + 8])]), "lift")
     # split the shot: the take fades to white over its last 6 frames, then the reference takes over
     flash = dict(P, split={"shot00": [60]}, segments=[dict(P["segments"][0], shot="shot00a", fade_out=dict(frames=6, color=[255, 255, 255])),
                                                        dict(shot="shot00b", source="reference")])
@@ -241,6 +243,14 @@ def case_colour():
     st = dict(align="center", lines=[dict(glyph_bbox=[142, 0, 449, 30]), dict(glyph_bbox=[157, 40, 451, 30]), dict(glyph_bbox=[214, 80, 305, 30])])
     cs = [l["glyph_bbox"][0] + l["glyph_bbox"][2] / 2 for l in caption.centred(st["lines"], st)]
     check("caption: a centred line OCR put 16 px off shares the block's centre (job bailey_ref_15)", max(cs) - min(cs) < 1e-6, str(cs))
+    bg = np.full((120, 400, 3), 150, np.uint8); img = bg.copy()
+    letters = np.zeros((120, 400), np.uint8); cv2.putText(letters, "men over", (10, 80), 0, 2, 255, 6)
+    img[cv2.dilate(letters, np.ones((7, 7), np.uint8)) > 0] = (40, 30, 30); img[letters > 0] = (226, 244, 241)   # cream, dark outline
+    cv2.rectangle(img, (360, 10), (390, 110), (60, 40, 200), -1)   # a red object (gnome hat) away from the text
+    m = caption.lift_mask(img) > 128; txt = np.abs(img.astype(int) - bg).sum(2) > 30
+    check("lift: cream text and its dark outline are lifted, the grey wall and a red object away from it are not",
+          m[txt & (np.arange(400) < 350)].mean() > 0.9 and not m[~txt].mean() > 0.02 and not m[:, 360:].any(),
+          "text %.2f, background %.3f" % (m[txt].mean(), m[~txt].mean()))
     check("colour: white text with a thin dark outline over light footage is white; black text stays black", got == ["white", "black", "white"], str(got))
 
 

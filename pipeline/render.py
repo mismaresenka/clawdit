@@ -17,6 +17,9 @@ toward the colour (1/(N+1) ... N/(N+1)); the next segment carries the full colou
 taken from the reference.
 Any caption: "paste_reference": [{"frame": F, "bbox": [x, y, w, h]}] - those pixels of reference frame F are
 drawn over the caption image at their own place (an emoji the system font can't draw; on a plate only).
+Plan-level "lift_reference": [{"frames": [a, b], "bbox": [x, y, w, h]}] - the reference's on-screen text inside
+bbox (reference pixels) is cut out of each reference frame a..b-1 (caption.lift_mask) and laid over the same
+frames at the same place: typed-out, warped or 3D headers the font renderer can't draw. Keep bbox to the text rows.
 Plan-level "timeline": {"trim_start": N, "trim_end": M} drops N frames from the start / M from the
 end of the reference (video and audio together).
 Plan-level "split": {"shot02": [96]} cuts a reference shot at extra frames into shot02a, shot02b, ...
@@ -29,7 +32,7 @@ and caption_png/
 """
 import sys, os, re, json, subprocess, unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from caption import render as render_caption, FONTS, anchor_box
+from caption import render as render_caption, FONTS, anchor_box, lift_mask
 from motion import probe
 
 def sidecar(work, out, suffix):
@@ -248,7 +251,24 @@ def main(plan_path):
 
     # ---- caption overlays. Over reference clips a plain-text caption that is already burned in is
     # not drawn again (it would double up); boxed captions are drawn, their plate covers the original.
-    last, report = "base", []
+    last, report, in_opts, lifts = "base", [], {}, []
+    for j, L in enumerate(plan.get("lift_reference", [])):
+        import cv2
+        (a, b), (x, y, w, h) = L["frames"], L["bbox"]; a, b = max(a, t0), min(b, t1)
+        if b <= a: continue
+        d = os.path.join(base, "lift%02d" % j); os.makedirs(d, exist_ok=True)
+        cap = cv2.VideoCapture(A["reference"]); cap.set(cv2.CAP_PROP_POS_FRAMES, a)
+        for i in range(a, b):
+            ok, fr = cap.read()
+            if not ok: sys.exit("lift_reference: reference frame %d unreadable" % i)
+            crop = fr[y:y + h, x:x + w]
+            rgba = cv2.resize(cv2.merge([*cv2.split(crop), lift_mask(crop)]), (round(w * scale), round(h * scale)), interpolation=cv2.INTER_LANCZOS4)
+            cv2.imwrite(os.path.join(d, "%05d.png" % i), rgba)
+        k = len(inputs); inputs.append(os.path.join(d, "%05d.png")); in_opts[k] = ["-framerate", str(fps), "-start_number", str(a)]
+        X = round((x - (cx if out.get("layout", "fill") == "fill" else 0)) * scale); Y = round((y - (cy if out.get("layout", "fill") == "fill" else 0)) * scale)
+        chains.append("[%d:v]setpts=PTS-STARTPTS+%d/(%s*TB)[l%d]" % (k, a - t0, fps, j))
+        chains.append("[%s][l%d]overlay=%d:%d:eof_action=pass[lo%d]" % (last, j, X, Y, j)); last = "lo%d" % j
+        lifts.append(dict(frames=[a - t0, b - t0], ref_frames=[a, b], box=[X, Y, round(w * scale), round(h * scale)], dir=d))
     for j, c in enumerate(placed):
         x, y, pw, ph = c["box"]; s, e = c["frames"]
         skip = []
@@ -268,7 +288,7 @@ def main(plan_path):
 
     trimmed = t0 > 0 or t1 < A["frames"]
     cmd = ["ffmpeg", "-v", "error", "-y"]
-    for p in inputs: cmd += ["-i", p]
+    for i_, p in enumerate(inputs): cmd += in_opts.get(i_, []) + ["-i", p]
     cmd += ["-filter_complex", ";".join(chains), "-map", "[vout]", "-map", "%d:a:0?" % ref_in, "-r", str(fps),
             "-c:v", "libx264", "-preset", out.get("preset", "veryfast"), "-crf", str(out.get("crf", 18)),
             "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
@@ -282,7 +302,7 @@ def main(plan_path):
     open(os.path.join(base, "render_cmd.txt"), "w").write(" ".join(cmd))
     subprocess.run(cmd, check=True)
     json.dump(dict(frames=total, timeline=dict(trim_start=t0, trim_end=A["frames"] - t1), segments=segs,
-                   captions=report, inputs=inputs),
+                   captions=report, lifts=lifts, inputs=inputs),
               open(sidecar(base, out["path"], "_render.json"), "w"), indent=2)
     print("rendered", rel(out["path"]), "frames", total)
 
