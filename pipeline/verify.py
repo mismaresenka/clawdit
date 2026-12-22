@@ -158,6 +158,8 @@ def main(plan_path):
             check("segment %s no setup frames" % seg["shot"], True, "uses clip frames %d-%d of a synced clip (no setup frames)" % (used.min(), used.max()))
             continue
         lo, hi, why = take_range(base, sp, A["fps"])
+        eye = plan.get("usable", {}).get(os.path.basename(sp))   # set by eye when the face rule misreads a take (logged as an OVERRIDE)
+        if eye: lo, hi, why = eye[0], eye[1], "set by eye in the plan; the face rule said %d-%d (%s)" % (lo, hi - 1, why)
         check("segment %s no setup frames" % seg["shot"], lo <= used.min() and used.max() < hi,
               "uses take frames %d-%d, usable %d-%d%s" % (used.min(), used.max(), lo, hi - 1, " (%s)" % why if why else ""))
 

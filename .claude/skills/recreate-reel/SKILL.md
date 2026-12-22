@@ -149,7 +149,8 @@ Plan fields per segment: `shot`, `source` (a raw file relative to `.work/`, or `
 `mode` (`trim`, `hold` or `retime`), `source_in_frame`, `source_out_frame` (retime only),
 `pad_start`/`pad_end` (trim only), `reframe` `{x, y, zoom}`, and `interpolate: "blend"`
 (smoother slow motion).
-Plan level: `timeline` `{trim_start, trim_end}`, `notes`, and `lift_reference`
+Plan level: `timeline` `{trim_start, trim_end}`, `notes`, `usable` `{"<take file>": [start, end]}` (a take's
+usable frames set by eye after looking at its frames, when the setup rule misreads it; an OVERRIDE), and `lift_reference`
 `[{"frames": [a, b], "bbox": [x, y, w, h]}]`: the reference's own text in bbox is cut out of each frame a..b-1 and
 laid over the same frames, for headers the font renderer can't draw (typed out, warped, 3D, stickers). Light text
 over a darker background only; keep bbox to the text rows and drop those captions from `captions`.

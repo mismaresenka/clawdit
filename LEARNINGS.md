@@ -420,3 +420,28 @@ whole reference to its own audio: only the captions and the real meme are missin
   repeats, measure the outline on the single best frame when the stable band is empty.
 - **Redoing a cleaned job: keep `output.path`** from the cleaned plan.json when rebuilding the plan from
   plan.draft.json, or the render takes the old name for another job's and writes "<name> (job).mp4" beside it.
+
+## Studio pull, 2026-12-22 evening: bulk requests, a revision, two-part takes
+- **The site's "Open file N" buttons now carry the file code** ("Open file 1ELM-EKHEJ"): pull timed out on an exact
+  name. It matches `^Open file N(?!\d)` now. *(studio.pull)*
+- **"Bulk edit request"**: one Editing entry holding several videos' files (files 1-3: three takes of concept 1,
+  file 4: concept 6), each file with its own reference and brief. pull groups a request's files by reference, one job
+  per reference, titled by the file's [Concept]. A normal request (one reference, several takes) is unchanged.
+  push for a bulk request is NOT handled: it would stop (title not in the Editing list / more than one active file)
+  before uploading. Decide with the user how the site expects bulk cuts before pushing them.
+- **A request sent back with "What to change"** (d4db56: "change font color"): its "original source" is then our own
+  submitted cut (byte-identical), not a raw take. pull now reports "REVISION <title> -> <job>: <feedback>" and
+  downloads nothing; redo the old job (prepare keeps plan.json), render, verify; push later must REPLACE the edit
+  ("Replace edit file" button; plan's earlier `submitted` kept as `submitted_before`) - push doesn't do that yet.
+  This one was the white-read-as-black caption bug fixed earlier today: re-analysis alone fixed it. *(studio.revision)*
+- **Two-part brief, one take per part** (girls/guys waking up: 2 takes of part 1, 1 of part 2): the matcher gave
+  part 2's only take to part 1 (score 0.75, she lies down in both) and then sent part 2 to the reference ("its
+  take frames are already used ... an insert") - the original creator in her video. Fixed in the plan. If it
+  repeats: assign takes across shots jointly, and never fall back to the reference for a shot a take covers.
+- **Setup rule read a slow lean-in as walking up to the phone** (d_56da: face 0.10 -> 0.18 of the frame over 4 s while
+  she sits up and performs; usable 0-96 instead of 0-205). Real walk-ups on 6 takes: the cut tail (end -> last face
+  inside) lasted 34-57 frames; this one 123. Growth speed doesn't separate them (a real walk-up grew 1.10x per 0.5 s,
+  this lean-in 1.19x). A tail cap alone (2 s) still leaves 156 < 160 frames. Plan field `usable` {take: [a, b]} sets
+  a take's usable frames by eye (verify names it; an OVERRIDE). Measure more takes before changing the rule.
+- **Caption on a soft dark glow** (sleeper build): the analysis found no outline/shadow. Shadow now takes `blur`
+  (offset 0, blur 4 = a halo). *(caption.render)*

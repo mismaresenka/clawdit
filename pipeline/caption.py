@@ -263,7 +263,7 @@ def render(text, ref_style, scale, out_png, font=None, supersample=4):
         boxes += [rl["plate_bbox"] for rl in ref_lines if "plate_bbox" in rl] + ([ref_style["plate_bbox"]] if "plate_bbox" in ref_style else [])
     x0 = min(b[0] for b in boxes); y0 = min(b[1] for b in boxes)
     x1 = max(b[0] + b[2] for b in boxes); y1 = max(b[1] + b[3] for b in boxes)
-    margin = 0 if plate else max(4, (y1 - y0) * 0.25 / len(ref_lines) + (outline["width"] if outline else 0) + (shadow["offset"] if shadow else 0))
+    margin = 0 if plate else max(4, (y1 - y0) * 0.25 / len(ref_lines) + (outline["width"] if outline else 0) + (shadow["offset"] + 2 * shadow.get("blur", 1) if shadow else 0))
     ox, oy = x0 - margin, y0 - margin
     W, H = int(round((x1 - x0 + 2 * margin) * s)), int(round((y1 - y0 + 2 * margin) * s))
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -304,7 +304,7 @@ def render(text, ref_style, scale, out_png, font=None, supersample=4):
             _draw_line(shadow_layer, (pos[0] + o, pos[1] + o), t, f, ef, (0, 0, 0, int(255 * shadow.get("opacity", 0.45))), kw, emoji=False)
         _draw_line(layer, pos, t, f, ef, fill, kw)
     if shadow_layer is not None:
-        img = Image.alpha_composite(img, shadow_layer.filter(ImageFilter.GaussianBlur(max(1, s))))
+        img = Image.alpha_composite(img, shadow_layer.filter(ImageFilter.GaussianBlur(max(1, s * shadow.get("blur", 1)))))   # blur > 1: a soft glow
     img = Image.alpha_composite(img, layer)
     img = img.resize((max(1, round(W / supersample)), max(1, round(H / supersample))), Image.LANCZOS)
     img.save(out_png)

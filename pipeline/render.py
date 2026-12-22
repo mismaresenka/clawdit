@@ -17,6 +17,8 @@ toward the colour (1/(N+1) ... N/(N+1)); the next segment carries the full colou
 taken from the reference.
 Any caption: "paste_reference": [{"frame": F, "bbox": [x, y, w, h]}] - those pixels of reference frame F are
 drawn over the caption image at their own place (an emoji the system font can't draw; on a plate only).
+Plan-level "usable": {"<take file name>": [start, end)} - the take's usable frames set by eye, for verify's setup
+check, when the face rule misreads a take (a slow lean-in read as walking up to the phone). Log it as an OVERRIDE.
 Plan-level "lift_reference": [{"frames": [a, b], "bbox": [x, y, w, h]}] - the reference's on-screen text inside
 bbox (reference pixels) is cut out of each reference frame a..b-1 (caption.lift_mask) and laid over the same
 frames at the same place: typed-out, warped or 3D headers the font renderer can't draw. Keep bbox to the text rows.

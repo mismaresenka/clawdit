@@ -126,35 +126,52 @@ def brief_captions(text):
     return [m.group(1).strip()] if m else []
 
 
+def revision(text):
+    """The reviewer's change request on a request sent back ("What to change" above the brief), or None."""
+    m = re.search(r"What to change\s*\n(.*?)\n\s*\[VIRAL REEL BRIEF\]", text, re.S)
+    return " ".join(m.group(1).split()) if m and m.group(1).strip() else None
+
+
 def pull(pg, inbox="inbox", jobs="jobs"):
     # only sorted jobs count: raws left in the inbox by an interrupted pull must be grouped again
     have = {os.path.basename(p).split(".")[0] for p in glob.glob(os.path.join(jobs, "*", "d_*"))}
-    groups, used = [], set()
+    groups, used, revisions = [], set(), []
     for title in editing_titles(pg):
         pg.goto(SITE + "/pipeline", wait_until="networkidle"); pg.wait_for_timeout(1500)
         pg.get_by_role("button", name=title).first.click(); pg.wait_for_timeout(2500)
         files = pg.get_by_role("button", name=re.compile(r"^Open file \d+")).count()
-        text = pg.inner_text("body"); urls = {}
-        for k in range(1, files + 1):
-            pg.get_by_role("button", name="Open file %d" % k, exact=True).click(); pg.wait_for_timeout(2000)
-            for name in ("View full reference", "Download original source"):
-                urls.setdefault(name, []).append(urllib.parse.urljoin(SITE, pg.get_by_role("link", name=name).first.get_attribute("href")))
-        ref = urls["View full reference"][0]; raws = list(dict.fromkeys(urls["Download original source"]))
         base = lambda u: urllib.request.url2pathname(u.split("?")[0].rsplit("/", 1)[-1])
-        if all(base(u).split(".")[0] in have for u in raws): print("SKIP %s (already pulled)" % title); continue
-        for u in [ref] + raws:                      # links carry the session token: never print them
-            dst = os.path.join(inbox, base(u))
-            if not os.path.exists(dst):
-                r = pg.context.request.get(u, timeout=600_000)    # the site wants the browser's cookies (plain urllib: 403)
-                if not r.ok: sys.exit("download failed (%d) for %s" % (r.status, base(u)))
-                open(dst + ".part", "wb").write(r.body()); os.replace(dst + ".part", dst)
-        m = re.search(r"[0-9a-f]{6,}", base(ref)); job = "%s_%s" % (datetime.datetime.now().strftime("%Y-%m-%d_%H%M"), m.group(0)[:6])
-        while job in used or os.path.exists(os.path.join(jobs, job)): job += "-2"
-        used.add(job)
-        groups.append(dict(job=job, reference=base(ref), raws=[base(u) for u in raws], confidence="high",
-                           why="studio request %r (%d raw clip(s))" % (title, len(raws)), title=title, captions=brief_captions(text),
-                           brief=text[text.find("[VIRAL REEL BRIEF]"):text.find("Look references")].strip()))
-        print("%s: %s  ref + %d raw clip(s)  captions: %r" % (job, title, len(raws), groups[-1]["captions"]))
+        # each file has its own reference and brief: a "Bulk edit request" bundles several videos (files 1-3 one
+        # concept's takes, file 4 another concept), so the files are grouped by reference, one job per reference
+        by_ref = {}
+        for k in range(1, files + 1):
+            # the button's name carries the file code too ("Open file 1ELM-EKHEJ")
+            pg.get_by_role("button", name=re.compile(r"^Open file %d(?!\d)" % k)).first.click(); pg.wait_for_timeout(2000)
+            link = lambda name: urllib.parse.urljoin(SITE, pg.get_by_role("link", name=name).first.get_attribute("href"))
+            ref, raw, text = link("View full reference"), link("Download original source"), pg.inner_text("body")
+            g = by_ref.setdefault(base(ref), dict(ref=ref, raws=[], text=text))
+            if raw not in g["raws"]: g["raws"].append(raw)
+        for g in by_ref.values():
+            ref, raws, text = g["ref"], g["raws"], g["text"]
+            m = re.search(r"\[Concept\]\s*\n\s*(.+)", text); name = m.group(1).strip() if m and len(by_ref) > 1 else title
+            fb, old = revision(text), [os.path.dirname(p_) for p_ in glob.glob(os.path.join(jobs, "*", base(ref)))]
+            if fb and old:   # sent back by the reviewer: its source is now our own cut, so redo the old job instead
+                print("REVISION %s -> %s: %s" % (name, os.path.basename(sorted(old)[-1]), fb)); revisions.append(dict(job=sorted(old)[-1], title=name, feedback=fb)); continue
+            if all(base(u).split(".")[0] in have for u in raws): print("SKIP %s (already pulled)" % name); continue
+            for u in [ref] + raws:                      # links carry the session token: never print them
+                dst = os.path.join(inbox, base(u))
+                if not os.path.exists(dst):
+                    r = pg.context.request.get(u, timeout=600_000)    # the site wants the browser's cookies (plain urllib: 403)
+                    if not r.ok: sys.exit("download failed (%d) for %s" % (r.status, base(u)))
+                    open(dst + ".part", "wb").write(r.body()); os.replace(dst + ".part", dst)
+            m = re.search(r"[0-9a-f]{6,}", base(ref)); job = "%s_%s" % (datetime.datetime.now().strftime("%Y-%m-%d_%H%M"), m.group(0)[:6])
+            while job in used or os.path.exists(os.path.join(jobs, job)): job += "-2"
+            used.add(job)
+            groups.append(dict(job=job, reference=base(ref), raws=[base(u) for u in raws], confidence="high",
+                               why="studio request %r (%d raw clip(s))" % (name, len(raws)), title=name, captions=brief_captions(text),
+                               brief=text[text.find("[VIRAL REEL BRIEF]"):text.find("Look references")].strip()))
+            print("%s: %s  ref + %d raw clip(s)  captions: %r" % (job, name, len(raws), groups[-1]["captions"]))
+    if revisions: print("\nrevisions: change the job's plan as asked, render, verify, and after approval push it again")
     if not groups: print("pull: no new requests waiting for a cut")
     if groups:
         json.dump(dict(method="studio request", groups=groups), open(os.path.join(inbox, ".groups.json"), "w", encoding="utf-8"),
