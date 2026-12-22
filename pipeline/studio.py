@@ -73,7 +73,13 @@ def editing_titles(pg):
     """Titles of the requests still waiting for a cut (the Editing list)."""
     pg.goto(SITE + "/pipeline", wait_until="networkidle"); pg.wait_for_timeout(1500)
     if pg.locator("input[type=email]").count(): sys.exit("signed out: run python pipeline/studio.py login, then retry")
-    return [t.split("\n")[0].split(" · ", 1)[-1] for t in pg.locator("button").all_inner_texts() if " · " in t.split("\n")[0]]
+    return request_titles(pg.locator("button").all_inner_texts())
+
+
+def request_titles(texts):
+    """Request titles from the page's button texts: request cards read "<creator> · <title>" over "N files · M saved
+    edits"; a file button ("Open file 1 · edit saved") is no request."""
+    return [t.split("\n")[0].split(" · ", 1)[-1] for t in texts if " · " in t.split("\n")[0] and re.search(r"\d+ files? · \d+ saved edits?", t)]
 
 
 def push(pg, job):
