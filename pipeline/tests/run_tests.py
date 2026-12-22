@@ -274,11 +274,14 @@ def case_ocr():
         got = [pick(('him:"what book?"', 0.99), "him: “what book?”"), pick(("me:abook", 0.9998), "me: a book x"),
                pick(("Let me show you a real sleeper build.", 0.99), "Let me show you areal sleeper build."),
                pick(("dih in a long time", 0.99), "dih in along time"), pick(("ooIne", 0.6), "ooIne"),
-               pick(("that's \"fine\"", 0.99), "thats fine x")]
+               pick(("that's \"fine\"", 0.99), "thats fine x"), pick(("我的 book", 0.99), "my book")]
+        def broken(c): raise RuntimeError("offline")
+        tf.pp_read = broken; got.append(tf.reread([None], "my book"))
     finally: tf.pp_read = real
     check("ocr: same letters keep Tesseract's quotes and spaces, PP's missing spaces come from Tesseract, more spaces wins, "
-          "an unsure PP read is ignored, PP's straight quotes become curly",
-          got == ["him: “what book?”", "me: a book", "Let me show you a real sleeper build.", "dih in a long time", "ooIne", "that’s “fine”"], str(got))
+          "an unsure PP read is ignored, PP's straight quotes become curly, a non-Latin read is ignored, no reader falls back to Tesseract",
+          got == ["him: “what book?”", "me: a book", "Let me show you a real sleeper build.", "dih in a long time", "ooIne", "that’s “fine”",
+                  "my book", "my book"], str(got))
     ref = next((p for p in (os.path.join(PIPE, "..", "references", x, "bailey_ref_16.mp4") for x in ("", "done")) if os.path.exists(p)), None)
     if ref:   # a line Tesseract voted 'melgetting formy first' in job bailey_ref_16
         cap = cv2.VideoCapture(ref); crops = []

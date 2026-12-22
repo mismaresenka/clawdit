@@ -471,7 +471,7 @@ with CRAFT (EasyOCR's detector, needs torch) and reads them with PP-OCRv6 medium
 - **Benchmark** (15 references, delivered text as truth, same boxes for both readers):
   - Line reads exact: Tesseract 84/114, PP 102/114. The ref_14 lyrics tie at 45/45.
   - Captions with the right words end to end: 17/27 → 23/27.
-  - Analysis time unchanged: 453 s → 452 s for all 15 (PP ~130 ms per line on 12 cores).
+  - Analysis time: about +2–3 s per reel (ref_16: 44 → 46 s, run back to back; cc2e84: 81 → 81 s). ~110 ms per line read on 12 cores.
   - Fixed: askingISanta / hakeeps™, melgetting formy / da itelin, what. want, dih in along, areal, me: a book x.
 - **PP's weaknesses and the rules for them:**
   - It drops spaces, even on clean bold sans: "formy" at 0.98, "me:abook", "him:"what". So `respace` adds
@@ -479,7 +479,11 @@ with CRAFT (EasyOCR's detector, needs torch) and reads them with PP-OCRv6 medium
     On 115 line reads it added 4 right spaces and no wrong one.
   - It reads curly quotes as straight. So with the same letters and no more spaces, Tesseract's text is kept. When
     PP's text wins it gets phone-style curly quotes *(textfind.smart)*.
-  - PP reads under 0.9 confidence are ignored.
+  - PP reads under 0.9 confidence are ignored, and so are reads with non-Latin letters. The model also knows
+    Chinese and Japanese; none showed up in 64 captions, but a read like "我的" would otherwise replace Tesseract's
+    text.
+  - If the model can't be downloaded or loaded (offline, failed checksum, an OpenCV too old for the file), it warns
+    once and the captions stay Tesseract's *(textfind.pp_model)*. The first run downloads it in about 12 s.
   - It reads what is on screen: cc2e84's reference really says "istead" (the brief says "instead").
 - **Still open (detection, not reading):**
   - 698d09's cream serif over the red hoodie: Tesseract's confidence gate keeps only "going", so there's no box to
@@ -487,7 +491,11 @@ with CRAFT (EasyOCR's detector, needs torch) and reads them with PP-OCRv6 medium
   - d191ed's first line and ref_12's second line are not found.
   - cc2e84's 4th line is missing.
 
-  If these recur, the next step is a learned detector or PP as a second gate on proposals. CRAFT needs torch; a
-  torch-free PP-OCR det ONNX hasn't been checked. Reading every proposal with PP would cost ~130 ms each against
-  ~95 ms per Tesseract call.
+  Trial: PaddlePaddle's `PP-OCRv6_medium_det_onnx` (Apache-2.0, 62 MB, revision 61323801) loads in OpenCV DNN
+  with no torch. DB post-processing: threshold 0.2, box score 0.45, unclip 1.4, ImageNet mean/std on the BGR image.
+  It boxed every missed line on those 4 frames (cream serif over red included) and no non-text, at 0.97 s per
+  720x1280 frame, or 0.25 s at half size (same boxes). Not integrated: run on every sampled frame it would add
+  tens of seconds per reel. The cheap way is sparse frames (about 2 per second) feeding its boxes to the existing
+  proposals. It finds all text, so wall signs and labels will come with it (filtered today only because Tesseract
+  misses most of them).
 

@@ -7,7 +7,7 @@ Two kinds of proposals, each read with Tesseract:
 Tesseract finds where and when text is; reread() then reads each final caption line again with
 PP-OCRv6 (a learned line reader, far better on stylised and outlined captions).
 """
-import difflib, hashlib, math, os, re, shutil, urllib.request
+import difflib, hashlib, math, os, re, shutil, unicodedata, urllib.request
 import cv2, numpy as np, pytesseract
 
 # One thread per Tesseract call: frames are read in parallel instead (analyze_ref), and Tesseract's own
@@ -47,20 +47,29 @@ def _pp_chars(path):
     return out
 
 
+def _pp_fetch():
+    for name, (src, sha) in PP_FILES.items():
+        p = os.path.join(PP_DIR, name)
+        if os.path.exists(p): continue
+        print("downloading the PP-OCRv6 reader once: %s" % name)
+        urllib.request.urlretrieve(PP_URL + src + "?download=true", p + ".part")
+        if hashlib.sha256(open(p + ".part", "rb").read()).hexdigest() != sha:
+            os.remove(p + ".part"); raise RuntimeError("PP-OCRv6 %s failed its checksum" % name)
+        os.replace(p + ".part", p)
+    return (cv2.dnn.readNetFromONNX(os.path.join(PP_DIR, "ppocrv6_rec.onnx")),
+            ["blank"] + _pp_chars(os.path.join(PP_DIR, "ppocrv6_rec.yml")) + [" "])
+
+
 def pp_model():
     """(net, vocabulary); downloads the two files once (77 MB) and checks their SHA-256."""
     global _pp
+    if _pp is False: raise RuntimeError("PP-OCRv6 unavailable")
     if _pp is None:
-        for name, (src, sha) in PP_FILES.items():
-            p = os.path.join(PP_DIR, name)
-            if os.path.exists(p): continue
-            print("downloading the PP-OCRv6 reader once: %s" % name)
-            urllib.request.urlretrieve(PP_URL + src + "?download=true", p + ".part")
-            if hashlib.sha256(open(p + ".part", "rb").read()).hexdigest() != sha:
-                os.remove(p + ".part"); raise RuntimeError("PP-OCRv6 %s failed its checksum" % name)
-            os.replace(p + ".part", p)
-        _pp = (cv2.dnn.readNetFromONNX(os.path.join(PP_DIR, "ppocrv6_rec.onnx")),
-               ["blank"] + _pp_chars(os.path.join(PP_DIR, "ppocrv6_rec.yml")) + [" "])
+        try: _pp = _pp_fetch()
+        except Exception as e:     # offline, bad download, an OpenCV that can't load it: Tesseract alone, said once
+            _pp = False
+            print("WARNING: PP-OCRv6 reader unavailable (%s); captions are read by Tesseract only" % e)
+            raise
     return _pp
 
 
@@ -109,9 +118,13 @@ def reread(crops, tess):
     """A caption line's text from PP-OCRv6 reads of its crops (a few frames), or Tesseract's `tess` when PP is
     unsure or reads the same letters with no more spaces (Tesseract keeps curly quotes and spacing then)."""
     letters = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+    try: reads = [pp_read(c) for c in crops]
+    except Exception: return tess        # pp_model already said why
+    # the model also knows Chinese/Japanese: a read with non-Latin letters is a misread of an English caption here
+    latin = lambda t: all(unicodedata.name(ch, "").startswith("LATIN") for ch in t if ch.isalpha())
     votes = {}
-    for t, c in map(pp_read, crops):
-        if c >= 0.9 and sum(ch.isalpha() for ch in t) >= 2: votes.setdefault(letters(t), []).append((c, t))
+    for t, c in reads:
+        if c >= 0.9 and latin(t) and sum(ch.isalpha() for ch in t) >= 2: votes.setdefault(letters(t), []).append((c, t))
     if not votes: return tess
     t = respace(max(max(votes.values(), key=lambda v: (len(v), max(v))))[1], tess)
     # OCR drops spaces far more often than it invents them: with the same letters, more spaces wins
