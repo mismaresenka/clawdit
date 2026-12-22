@@ -11,3 +11,4 @@ pipeline/tests/_work/
 __pycache__/
 *.pyc
 .venv/
+pipeline/models/face_recognition_sface_*

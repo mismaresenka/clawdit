@@ -5,6 +5,8 @@ The plan's output.path is pinned to the delivered video first, so a later re-ren
 video instead of taking it for another job's. To redo a cleaned job: prepare.py JOB (rebuilds the
 analysis and sheets), edit .work/plan.json, then render.py and verify.py as usual.
 
+A synced job's reference moves from references/ to references/done/.
+
 Refuses a job whose latest verify did not pass. Never touches anything outside the job's .work/.
 
 usage: python3 -I clean.py JOB [JOB ...]
@@ -34,6 +36,12 @@ def clean(job):
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.remove(p)
     print("cleaned %s (kept plan.json)" % work)
+    if plan.get("synced"):   # its reference is done: references/done/ (sort_inbox still finds it there for more clips)
+        refs = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(job))), "references")
+        src = os.path.join(refs, plan["synced"].get("reference") or "")
+        if os.path.isfile(src):
+            os.makedirs(os.path.join(refs, "done"), exist_ok=True); shutil.move(src, os.path.join(refs, "done", os.path.basename(src)))
+            print("moved %s to references/done/" % os.path.basename(src))
     return True
 
 

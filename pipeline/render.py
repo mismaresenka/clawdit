@@ -39,7 +39,8 @@ def sidecar(work, out, suffix):
 
 def output_path(plan, A, work):
     """The plan's output path (relative to its work folder), or, when it sets none,
-    output/<caption texts>.mp4: the plan's corrected texts, else the OCR reading, in screen order.
+    output/<caption texts>.mp4: the plan's corrected texts, else the OCR reading, in screen order
+    (no captions: "<reference name> recreated.mp4").
     output/ sits next to jobs/ and holds every job's deliverables, so a name another job already
     took gets this job's name added."""
     if plan["output"].get("path"): return os.path.join(work, plan["output"]["path"])
@@ -50,12 +51,23 @@ def output_path(plan, A, work):
                    and not "\ufe00" <= ch <= "\ufe0f")              # emoji and their joiners/variation marks
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", " ".join(name.split()))
     if len(name) > 80: name = name[:80].rsplit(" ", 1)[0]      # keep Windows paths short; cut at a word
-    name = name.strip(" .-") or "recreated"
+    name = name.strip(" .-") or "%s recreated" % os.path.splitext(os.path.basename(A["reference"]))[0]   # no captions: after the reference
     job = os.path.dirname(os.path.abspath(work)); folder = os.path.join(os.path.dirname(os.path.dirname(job)), "output")
     p = os.path.join(folder, name + ".mp4")
     if os.path.exists(p) and not os.path.exists(sidecar(work, p, "_render.json")):
         p = os.path.join(folder, "%s (%s).mp4" % (name, os.path.basename(job)))
     return p
+
+
+def drop_renamed(work, out):
+    """This job's caption-named video under an earlier name (its captions were corrected since): removed from
+    output/ with its review and working files, so output/ only holds each job's current video."""
+    keep, folder = os.path.basename(sidecar(work, out, "_render.json")), os.path.dirname(out)
+    for n in os.listdir(work):
+        if n.endswith("_render.json") and n != keep:
+            stem = n[:-len("_render.json")]
+            for p in (os.path.join(folder, stem + ".mp4"), os.path.join(folder, stem + "_review.mp4"), os.path.join(work, n), os.path.join(work, stem + "_verify.json")):
+                if os.path.exists(p): os.remove(p)
 
 
 IG_TOP_SAFE = 0.14   # top share of a 9:16 reel covered by Instagram's header UI
@@ -266,6 +278,7 @@ def main(plan_path):
         cmd += ["-c:a", "copy"]
     cmd += ["-movflags", "+faststart", rel(out["path"])]
     os.makedirs(os.path.dirname(out["path"]), exist_ok=True)
+    if not plan["output"].get("path"): drop_renamed(base, out["path"])
     open(os.path.join(base, "render_cmd.txt"), "w").write(" ".join(cmd))
     subprocess.run(cmd, check=True)
     json.dump(dict(frames=total, timeline=dict(trim_start=t0, trim_end=A["frames"] - t1), segments=segs,

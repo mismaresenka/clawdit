@@ -16,7 +16,8 @@ Nothing moves until --apply. Edit inbox/.groups.json first to correct a grouping
 Synced clips (references/ next to inbox/, filled by the user): a raw clip already cut to a reference's
 audio is paired with it by matching the sound (same audio = same reel), before the rules above. Each
 such clip is a whole video of its own, so it gets its own job; the reference is copied into the job
-(references/ keeps it for its other clips). The job is marked "synced" with the audio offset.
+(references/ keeps it for its other clips; clean.py moves it to references/done/ once delivered, where it is
+still found). The job is marked "synced" with the audio offset.
 """
 import os, sys, re, json, shutil, argparse, subprocess, datetime
 import numpy as np, cv2
@@ -68,9 +69,11 @@ def audio_match(ref, raw):
 
 def group_by_audio(files, refs_dir):
     """Raw clips that carry a reference's own audio (from refs_dir): one job each. Returns (groups, rest)."""
-    names = sorted(n for n in os.listdir(refs_dir) if os.path.splitext(n)[1].lower() in VIDEO_EXT and not n.startswith((".", "_"))) \
-        if os.path.isdir(refs_dir) else []
-    refs = [(info(os.path.join(refs_dir, n)), audio_onsets(os.path.join(refs_dir, n))) for n in names]
+    seen, paths = set(), []                   # references/ first, then references/done/ (delivered, may have more clips)
+    for d in (refs_dir, os.path.join(refs_dir, "done")):
+        for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if os.path.splitext(n)[1].lower() in VIDEO_EXT and not n.startswith((".", "_")) and n not in seen: seen.add(n); paths.append(os.path.join(d, n))
+    refs = [(info(p), audio_onsets(p)) for p in paths]
     refs = [(r, e) for r, e in refs if e is not None]
     if not refs: return [], files
     groups, rest = [], []
@@ -82,7 +85,7 @@ def group_by_audio(files, refs_dir):
         r = dict(r, mtime=f["mtime"], birth=f["birth"])          # the job is named after when the clip arrived
         groups.append(dict(ref=r, raws=[f], confidence="high" if nxt < AUDIO_MATCH else "check: audio matches two references",
                            why="same audio as %s (match %.2f, next best %.2f), offset %+.2fs" % (r["name"], s, nxt, off),
-                           synced=dict(offset_s=round(off, 3), match=round(s, 3)), reference_from=os.path.abspath(refs_dir)))
+                           synced=dict(offset_s=round(off, 3), match=round(s, 3)), reference_from=os.path.dirname(r["path"])))
     return groups, rest
 
 

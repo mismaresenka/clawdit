@@ -16,6 +16,43 @@ except Exception:
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 YUNET = os.path.join(HERE, "models", "face_detection_yunet_2023mar.onnx")
+# face identity (OpenCV zoo SFace, Apache-2.0, 38 MB): downloaded on first use, not kept in git
+SFACE = os.path.join(HERE, "models", "face_recognition_sface_2021dec.onnx")
+SFACE_URL = "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx"
+SAME_PERSON, OTHER_PERSON = 0.363, 0.2   # cosine: OpenCV's same-identity threshold; real pairs: same 0.43-0.97, other 0.03-0.11
+
+
+def face_model():
+    if not os.path.exists(SFACE):
+        import urllib.request
+        print("downloading the face identity model (38 MB, once) ...", flush=True)
+        urllib.request.urlretrieve(SFACE_URL, SFACE + ".part"); os.replace(SFACE + ".part", SFACE)
+    return cv2.FaceRecognizerSF.create(SFACE, "")
+
+
+def face_ids(path, ranges, per=5):
+    """For each frame range [a, b): identity features of the largest face in up to `per` frames spread over it
+    (an empty list when no face big enough to recognise is found)."""
+    rec = face_model(); cap = cv2.VideoCapture(path); out = []
+    for a, b in ranges:
+        feats = []
+        for i in sorted(set(np.linspace(a, b - 1, per).astype(int))):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(i)); ok, f = cap.read()
+            if not ok: continue
+            det = _face_detector(f.shape[1], f.shape[0]); fs = det.detect(f)[1] if det is not None else None
+            if fs is None or not len(fs): continue
+            box = max(fs, key=lambda r: r[2] * r[3])
+            if box[3] >= 0.05 * f.shape[0]: feats.append(rec.feature(rec.alignCrop(f, box)))
+        out.append(feats)
+    return out
+
+
+def likeness(feats, ref_feats):
+    """How much the faces in `feats` look like the person in `ref_feats` (median over frames of the best cosine
+    match); None when either has no face."""
+    if not feats or not ref_feats: return None
+    rec = face_model()
+    return float(np.median([max(rec.match(f, g, cv2.FaceRecognizerSF_FR_COSINE) for g in ref_feats) for f in feats]))
 
 
 def _decode(path, width=540, every=1):

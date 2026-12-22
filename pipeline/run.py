@@ -64,7 +64,15 @@ def main():
     if not new: print("no new jobs"); return
     print("\nmaking %d job(s): %s" % (len(new), ", ".join(os.path.basename(d) for d in new)))
     with ThreadPoolExecutor(min(4, len(new))) as ex:      # prepare already uses every core for OCR
-        results = list(ex.map(make, new))
+        # jobs of one reference (synced clips) get the same caption-named video: made one after another, so the
+        # second sees the first's file and takes its job's name instead of both writing one file
+        def ref_of(d):
+            p = os.path.join(d, ".work", "sorted_from_inbox.json")
+            return json.load(open(p, encoding="utf-8")).get("reference") if os.path.exists(p) else d
+        groups = {}
+        for d in new: groups.setdefault(ref_of(d), []).append(d)
+        by_job = {r["job"]: r for g in ex.map(lambda ds: [make(d) for d in ds], groups.values()) for r in g}
+        results = [by_job[d] for d in new]
     bad = 0
     for r in results:
         ok = r["video"] and r["verify"] and "checks passed" in r["verify"] and not any(f.startswith("FAIL") for f in r["flags"])

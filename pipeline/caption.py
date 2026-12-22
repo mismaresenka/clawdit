@@ -224,6 +224,14 @@ def _size_for_width(font, text, target_w, target_h=None):
     return lo
 
 
+def centred(lines, ref_style):
+    """Centred lines share one centre: OCR's box for one line can be off by a few pixels (a speck, a cut letter)."""
+    if ref_style.get("align", "center") != "center" or ref_style.get("plate") or len(lines) < 2: return lines   # boxed lines follow their plates
+    cs = [l["glyph_bbox"][0] + l["glyph_bbox"][2] / 2 for l in lines]; m = float(np.median(cs))
+    if max(abs(c - m) for c in cs) >= 0.06 * max(l["glyph_bbox"][2] for l in lines): return lines   # a deliberate stagger
+    return [dict(l, glyph_bbox=[m - l["glyph_bbox"][2] / 2] + list(l["glyph_bbox"][1:])) for l in lines]
+
+
 def render(text, ref_style, scale, out_png, font=None, supersample=4):
     """ref_style: caption style from ref_analysis.json; scale: output_px / reference_px.
     Every line keeps its reference position and width; one font size is used for the whole block.
@@ -235,6 +243,7 @@ def render(text, ref_style, scale, out_png, font=None, supersample=4):
     ref_lines = ref_style.get("lines") or [dict(text=text, glyph_bbox=ref_style.get("glyph_bbox") or ref_style["text_bbox"],
                                                 **({k: ref_style[k] for k in ("plate_bbox",) if k in ref_style}))]
     restacked = len(ref_lines) != len(texts)
+    if not restacked: ref_lines = centred(ref_lines, ref_style)
     if restacked:   # text edited into a different number of lines: stack evenly in the block
         ux, uy, uw, uh = ref_style.get("glyph_bbox") or ref_style["text_bbox"]
         lh = uh / len(texts)
@@ -306,7 +315,7 @@ def anchor_box(ref_style):
     """The reference box whose centre the rendered PNG is centred on (matches render()'s canvas)."""
     lines = ref_style.get("lines") or [dict(glyph_bbox=ref_style.get("glyph_bbox") or ref_style["text_bbox"],
                                             **({"plate_bbox": ref_style["plate_bbox"]} if "plate_bbox" in ref_style else {}))]
-    boxes = [l["glyph_bbox"] for l in lines]
+    boxes = [l["glyph_bbox"] for l in centred(lines, ref_style)]
     if ref_style.get("plate"):
         boxes += [l["plate_bbox"] for l in lines if "plate_bbox" in l] + ([ref_style["plate_bbox"]] if "plate_bbox" in ref_style else [])
     x0 = min(b[0] for b in boxes); y0 = min(b[1] for b in boxes)

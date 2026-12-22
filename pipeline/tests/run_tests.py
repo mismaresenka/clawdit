@@ -140,6 +140,11 @@ def case_still():
     other = os.path.join(WORK, "case_other", ".work")
     taken = render.output_path(named, json.load(open(os.path.join(w, "ref_analysis.json"), encoding="utf-8")), other)
     check("still: a name another job took gets the job's name", os.path.basename(taken) == name + " (case_other).mp4", ascii(taken))
+    # captions corrected after a render: the video under the old name leaves output/
+    json.dump(dict(named, captions=[named["captions"][0], dict(named["captions"][1], text="The red dress")]), open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+    sh(os.path.join(PIPE, "render.py"), p); got2 = sorted(f for f in os.listdir(OUTPUT) if f.startswith("Soon"))
+    json.dump(named, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False); sh(os.path.join(PIPE, "render.py"), p); sh(os.path.join(PIPE, "verify.py"), p)
+    check("still: a renamed job's old video leaves output/", got2 == ["Soon I\u2019ll finally wear a white dress - The red dress.mp4"], ascii(got2))
     # clean.py: refuses an unverified job, then keeps only plan.json, and the job can still be redone under its name
     shutil.copy(p, os.path.join(w, "plan.json"))
     vj = os.path.join(w, name + "_verify.json"); good = open(vj, encoding="utf-8").read()
@@ -224,6 +229,19 @@ def case_blur():
         all(b["source_in_frame"] == a["source_in_frame"] + sh["frames"] for a, b, sh in zip(segs, segs[1:], A["shots"]))
     check("blur: short shots continue the previous shot's take", ok, str(info))
     if ok: render_verify("case_blur", P, "draft")
+
+
+def case_colour():
+    sys.path.insert(0, PIPE); import analyze_ref, numpy as np, cv2
+    pink = np.full((40, 200, 3), (200, 190, 235), np.uint8)              # light pink footage (BGR)
+    white = pink.copy(); cv2.putText(white, "which", (5, 30), 0, 1, (40, 40, 50), 4); cv2.putText(white, "which", (5, 30), 0, 1, (255, 255, 255), 2)
+    grey = np.full((40, 200, 3), 120, np.uint8); black = grey.copy(); cv2.putText(black, "which", (5, 30), 0, 1, (10, 10, 10), 2)
+    got = [analyze_ref.plain_colour(white, "black")[0], analyze_ref.plain_colour(black, "black")[0], analyze_ref.plain_colour(white, "white")[0]]
+    import caption
+    st = dict(align="center", lines=[dict(glyph_bbox=[142, 0, 449, 30]), dict(glyph_bbox=[157, 40, 451, 30]), dict(glyph_bbox=[214, 80, 305, 30])])
+    cs = [l["glyph_bbox"][0] + l["glyph_bbox"][2] / 2 for l in caption.centred(st["lines"], st)]
+    check("caption: a centred line OCR put 16 px off shares the block's centre (job bailey_ref_15)", max(cs) - min(cs) < 1e-6, str(cs))
+    check("colour: white text with a thin dark outline over light footage is white; black text stays black", got == ["white", "black", "white"], str(got))
 
 
 def case_band():
@@ -363,34 +381,53 @@ def case_inbox():
 def case_synced():
     """Clips already cut to a reference's audio (references/ folder, user-supplied), 24 fps in a 30 fps reel:
     paired by sound, one job per clip with the reference copied, every shot drafted from the clip at the same
-    moment; a clip that ends early keeps its timing and holds its last frame."""
+    moment; a clip ending a few frames early holds its last frame, one ending much earlier ends the reel."""
     d = os.path.join(WORK, "case_synced"); shutil.rmtree(d, ignore_errors=True)
     inbox, refs, jobs = (os.path.join(d, n) for n in ("inbox", "references", "jobs"))
     for p in (inbox, refs, jobs): os.makedirs(p)
     ff = lambda *a: subprocess.run(["ffmpeg", "-v", "error", "-y", *a], check=True)
     beeps = lambda rate: "aevalsrc='0.5*sin(660*2*PI*t)*gt(sin(2*PI*t*%s),0.4)':s=44100:d=3" % rate
-    for name, rate in (("vid_a.mp4", 1.7), ("vid_b.mp4", 2.9)):        # two references, different sound
+    for name, rate in (("vid_a.mp4", 1.7), ("vid_b.mp4", 2.9), ("vid_c.mp4", 4.3)):        # references, different sound
         ff("-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=3", "-f", "lavfi", "-i", beeps(rate), "-shortest",
            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", os.path.join(refs, name))
-    for clip, ref, dur in (("clip_00018.mp4", "vid_a.mp4", 3.5), ("clip_00027.mp4", "vid_b.mp4", 2.5)):   # longer / 0.5 s short
-        ff("-f", "lavfi", "-i", "testsrc=s=288x500:r=24:d=%s" % dur, "-i", os.path.join(refs, ref), "-map", "0:v", "-map", "1:a", "-t", str(dur),
-           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", os.path.join(inbox, clip))
+    clip = lambda name, ref, dur: ff("-f", "lavfi", "-i", "testsrc=s=288x500:r=24:d=%s" % dur, "-i", os.path.join(refs, ref), "-map", "0:v", "-map", "1:a",
+                                     "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", os.path.join(inbox, name))
+    for name, ref, dur in (("clip_00018.mp4", "vid_a.mp4", 3.5), ("clip_00027.mp4", "vid_b.mp4", 2.5), ("clip_00031.mp4", "vid_c.mp4", 2.9)):
+        clip(name, ref, dur)                     # longer / 15 frames short / 2 frames short
     code, out = sh(os.path.join(PIPE, "sort_inbox.py"), "--inbox", inbox, "--jobs", jobs)
     G = json.load(open(os.path.join(inbox, ".groups.json"))) if code == 0 else {"groups": []}
     pairs = sorted((g["raws"][0], g["reference"], g["confidence"], abs(g.get("synced", {}).get("offset_s", 9)) < 0.02) for g in G["groups"])
     check("synced: clips paired with their references by audio", pairs == [("clip_00018.mp4", "vid_a.mp4", "high", True),
-          ("clip_00027.mp4", "vid_b.mp4", "high", True)], str(G["groups"]) + out[-300:])
+          ("clip_00027.mp4", "vid_b.mp4", "high", True), ("clip_00031.mp4", "vid_c.mp4", "high", True)], str(G["groups"]) + out[-300:])
     sh(os.path.join(PIPE, "sort_inbox.py"), "--apply", "--inbox", inbox, "--jobs", jobs)
     J = {sorted(os.listdir(os.path.join(jobs, n)))[1]: os.path.join(jobs, n) for n in os.listdir(jobs)}     # clip name -> job
-    check("synced: one job per clip, references copied and kept in references/", sorted(J) == ["clip_00018.mp4", "clip_00027.mp4"]
-          and all(len(os.listdir(j)) == 3 for j in J.values()) and len(os.listdir(refs)) == 2, str({k: os.listdir(v) for k, v in J.items()}))
-    for clip, want, label in (("clip_00018.mp4", [("shot00", "retime", 0, 72)], "time"), ("clip_00027.mp4", [("shot00a", "retime", 0, 60), ("shot00b", "hold", 59, None)], "short")):
-        j = J.get(clip, d); code, out = sh(os.path.join(PIPE, "prepare.py"), j)
+    check("synced: one job per clip, references copied and kept in references/", sorted(J) == ["clip_00018.mp4", "clip_00027.mp4", "clip_00031.mp4"]
+          and all(len(os.listdir(j)) == 3 for j in J.values()) and len(os.listdir(refs)) == 3, str({k: os.listdir(v) for k, v in J.items()}))
+    for clip_, want, tl, label in (("clip_00018.mp4", [("shot00", "retime", 0, 72)], None, "time"),
+                                   ("clip_00027.mp4", [("shot00", "retime", 0, 60)], {"trim_end": 15}, "short"),
+                                   ("clip_00031.mp4", [("shot00a", "retime", 0, 70), ("shot00b", "hold", 69, None)], None, "hold")):
+        j = J.get(clip_, d); code, out = sh(os.path.join(PIPE, "prepare.py"), j)
         P = json.load(open(os.path.join(j, ".work", "plan.draft.json"))) if code == 0 else {"segments": []}
         got = [(x["shot"], x.get("mode"), x.get("source_in_frame"), x.get("source_out_frame")) for x in P["segments"]]
-        check("synced: draft maps the 24 fps clip by time" if label == "time" else "synced: a clip ending early holds its last frame, timing kept",
-              P.get("synced") and got == want and P.get("split", {}).get("shot00", [75]) == [75], str(got) + str(P.get("split")) + out[-300:])
+        check({"time": "synced: draft maps the 24 fps clip by time", "short": "synced: a clip ending 0.5 s early ends the reel with it",
+               "hold": "synced: a clip ending 2 frames early holds its last frame"}[label],
+              P.get("synced") and got == want and P.get("timeline") == tl, str(got) + str(P.get("timeline")) + str(P.get("split")) + out[-300:])
         render_verify(j, P, label)             # an absolute job path: os.path.join(WORK, j) is j
+    # delivered: the reference moves to references/done/, where a later clip of it is still paired
+    w = os.path.join(J.get("clip_00018.mp4", d), ".work"); shutil.copy(os.path.join(w, "plan_time.json"), os.path.join(w, "plan.json"))
+    code, out = sh(os.path.join(PIPE, "clean.py"), J.get("clip_00018.mp4", d))
+    clip("clip_00099.mp4", os.path.join("done", "vid_a.mp4"), 3.2) if os.path.exists(os.path.join(refs, "done", "vid_a.mp4")) else None
+    code2, out2 = sh(os.path.join(PIPE, "sort_inbox.py"), "--inbox", inbox, "--jobs", jobs)
+    G = json.load(open(os.path.join(inbox, ".groups.json"))) if code2 == 0 else {"groups": []}
+    check("synced: clean moves the reference to references/done/, still paired from there",
+          sorted(os.listdir(refs)) == ["done", "vid_b.mp4", "vid_c.mp4"] and [g["reference"] for g in G["groups"]] == ["vid_a.mp4"],
+          str(os.listdir(refs)) + str(G["groups"]) + out[-200:])
+    # meme detection by face identity, on a real reference when this machine has it (the creator, then a man eating: a meme)
+    real = next((p for p in (os.path.join(PIPE, "..", "references", x, "baley_ref_12.mp4") for x in ("", "done")) if os.path.exists(p)), None)
+    if real:
+        sys.path.insert(0, PIPE); import frames as fr
+        F = fr.face_ids(real, [(0, 96), (96, 244)]); l = fr.likeness(F[1], F[0])
+        check("synced: a meme's face is another person than the creator", l is not None and l < fr.OTHER_PERSON, str(l))
 
 
 def case_run():
@@ -425,7 +462,7 @@ def main():
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     shutil.rmtree(OUTPUT, ignore_errors=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("blur", case_blur), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("synced", case_synced), ("run", case_run)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("colour", case_colour), ("samepal", case_samepal), ("stack", case_stack), ("blur", case_blur), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("synced", case_synced), ("run", case_run)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

@@ -44,10 +44,8 @@ add new gaps, delete closed ones. A gap seen in two or more jobs is next in line
   👨🏻‍💼 as three glyphs. On a plated caption, paste the reference's own emoji instead (`paste_reference`,
   job baley_ref_12): exact on any OS. Fix idea if it repeats: find the emoji's box from the caption layout
   automatically. Over video (no plate) it would carry the reference's background.
-- **Synced clips: which shot is a meme is decided by eye** (1 of 9 references so far, baley_ref_12). The draft
-  takes every shot from the clip and flags later shots. Tested: OpenCV's SFace face model (38 MB, not in the repo)
-  tells the creator from the meme person clearly (same person 0.43-0.97 cosine across hoodie/angles, other
-  person 0.03-0.11); add it if memes keep coming.
+- **Synced clips: a meme with no face** (an object, text, an animal) is not caught by the face rule; such shots
+  are flagged CHECK and taken from the clip. Look at them (ref_16 shot01 was her own shot, no face visible).
 - **Two caption boxes that touch** (Instagram's per-line white boxes) are joined with a smooth inner curve in
   the reference; ours meet with square inner corners. Barely visible.
 - **A fade can't start before its segment** (the reference's fade began in the previous shot; ours starts
@@ -117,7 +115,8 @@ add new gaps, delete closed ones. A gap seen in two or more jobs is next in line
 - **Deliverable named after its captions instead of `recreated.mp4`** (user request): with no
   `output.path` in the plan, render and verify name the file from the plan's corrected caption
   texts, joined with " - ", without emoji or characters Windows forbids, at most 80 characters.
-  Falls back to `recreated.mp4` when there are no captions. *(render.output_path, prepare draft)*
+  Falls back to "<reference name> recreated.mp4" when there are no captions (was `recreated.mp4`, which
+  every caption-less job shared). *(render.output_path, prepare draft)*
 - **Analysis crashed (IndexError in line_from_event) on text printed on banknotes in an insert**:
   plain paper around footage text passed as a "plate", then no plate colour was found. That case
   is now treated as plain text. *(analyze_ref.line_from_event)*
@@ -370,9 +369,41 @@ whole reference to its own audio: only the captions and the real meme are missin
   text and glyph box starting at the colon so nothing pokes out.
 - **Clip shorter than its reference** (00027 ends 0.78 s before ref_17; 00031, 00045, 00046 by 2-3 frames): stretching
   it to fill the shot drifts it out of sync with the audio. The draft keeps the exact time mapping, splits the shot
-  where the clip ends and holds its last frame (CHECK; the alternative is `timeline.trim_end` there).
-  *(prepare.synced_draft; test "a clip ending early")*
+  where the clip ends and holds its last frame. User left the choice to me: up to 6 frames short (0.2 s) the
+  last frame is held (nobody sees it); longer, `timeline.trim_end` ends the reel with the clip, audio too
+  (ref_17: 23 frames, a 0.77 s held face would show). *(prepare.synced_draft HOLD_MAX; test case_synced)*
 - **A held frame from a 24 fps source lasted 25% too long** (93 frames instead of 90): `tpad` spaces its clones at
   the source's frame rate, so render now sets timestamps after it (hold, and trim's pad_start/pad_end too). Earlier
   phone takes at ~30 fps hid it. *(render; test case_synced/short)*
 
+- **Memes found by face (user asked for a face model)**: OpenCV SFace (38 MB, Apache-2.0) is downloaded on first use to
+  `pipeline/models/` (git-ignored). Each later shot's faces are compared with the first shot that has one: cosine
+  below 0.2 = another person, the shot comes from the reference ("a meme"); 0.2-0.363 or no face = CHECK.
+  Measured: ref_12 meme -0.01, ref_14 the creator in other outfits 0.73-0.75. *(frames.face_ids/likeness,
+  prepare.synced_draft; test case_synced uses baley_ref_12 when present)*
+- **Two clips of one reference rendered in parallel wrote the same caption-named file** (ref_16, ref_19: one video
+  corrupted, one overwritten). run.py now runs the jobs of one reference one after another (different references
+  still in parallel), so the second one sees the first's name and appends " (job)". *(run.py)*
+- **Fixing a caption's text renamed the video and left the old one in output/** (5 stale drafts removed by hand):
+  render now deletes this job's earlier video, review and sidecars under an old name. *(render.drop_renamed; test
+  "a renamed job's old video leaves output/")*
+- **White captions read as black (4 of 9 references: ref_13, 15, 16, 18)**: white text with a thin dark outline or
+  soft shadow over light/busy footage; the outline outvoted the letters. No black plain caption has been seen yet (all
+  28 plain lines of the 9 new references and every styled one in older plans are white or cream), and black text
+  over video has no pure-white pixels. Rule: a "black" vote whose
+  crop has 3%+ pure white (min channel > 235) is read as white, noted CHECK; the 9 references held 5-33% pure
+  white. When no outline band is found, a soft shadow (offset 2) is added. *(analyze_ref.plain_colour; test
+  case_colour)*
+- **Centred lines of one caption drawn up to 16 px apart** (ref_15: OCR's box for one line was off by a speck or
+  a cut letter): centred, unboxed lines now share the median centre when they are within 6% of the widest line
+  (a bigger offset is a deliberate stagger). *(caption.centred; test case_colour)*
+- **OCR text errors keep coming in every job** (`askingISanta`, `melgetting formy`, a phantom "do you" second
+  reading, split box captions). Reading the crops stays with the agent; 7 of 10 jobs needed a text fix.
+- **ref_14 (closest alternative)**: the header is typed out letter by letter, arc-warped, cream with red/green 3D
+  shadows and ornament stickers. Drawn straight and static (Fraunces Black, dark outline) where the reference
+  shows it. The 15 lyric captions (one word group at a time, Montserrat Bold) were timed by hand from the text
+  band, since OCR missed "SNOW AND THE" and "NICE". To make it exact: lift the header from the reference (its
+  outline mask plus the enclosed fill) like `paste_reference`, and a band-change detector for lyric captions.
+- **Emoji drawn by Segoe on Windows** (😩 ref_13, ✨ ref_20) look different from Apple's in the reference.
+  `paste_reference` can copy them when it matters.
+- **Slow**: 10 jobs took 6m24s in run.py; most of the remaining time was by-hand caption fixes (ref_14 alone).

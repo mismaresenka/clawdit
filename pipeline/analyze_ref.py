@@ -13,7 +13,7 @@ from motion import probe, motion_curve
 from textfind import find_text
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 14     # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 16     # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 CUT_SOFT_HIST = 0.15      # a cut between shots with the same colours: some colour change ...
@@ -117,6 +117,17 @@ def ring_of(a, b, r=2):
     return float(b[rg].mean()) if rg.sum() > 20 else 0.0
 
 
+def plain_colour(crop, voted):
+    """Text colour of a plain (unboxed) caption: the vote, except that "black" is read as white when the crop
+    holds pure-white pixels (3% or more). No black plain caption seen yet (all on 2026-12-22's 9 references and older
+    plans were white or cream); white text's thin dark outline or shadow outvoted the letters over light or busy
+    footage (4 of 9 references, 5-38% pure white), while black text over video has no pure white. Returns
+    (colour, doubt note or None)."""
+    if voted == "black" and (crop.min(2) > 235).mean() >= 0.03:
+        return "white", "voted black but has pure-white pixels: read as white text with a dark outline, CHECK"
+    return voted, None
+
+
 def line_from_event(path, e, frame, nframes, bounds, W):
     """Text, timing and style of one caption line (one OCR event)."""
     hits = e["hits"]
@@ -174,7 +185,8 @@ def line_from_event(path, e, frame, nframes, bounds, W):
         if max(rw, rb) > 0.4:
             if abs(rw - rb) > 0.05: colour = "white" if rw > rb else "black"
             else: colour = "white" if wm.mean() < bm.mean() else "black"   # outline matches the background: letters are the minority
-        st.update(plate=False, text_color=[255, 255, 255] if colour == "white" else [0, 0, 0])
+        colour, doubt = plain_colour(crop, colour)
+        st.update(plate=False, text_color=[255, 255, 255] if colour == "white" else [0, 0, 0], **({"colour_doubt": doubt} if doubt else {}))
         pad = max(6, h // 2); region = [max(0, x - pad), max(0, y - pad), w + 2 * pad, h + 2 * pad]
 
     # glyph mask: text-coloured pixels that stay put across the line's frames (the background moves)
@@ -223,6 +235,8 @@ def line_from_event(path, e, frame, nframes, bounds, W):
         sh_ul = np.roll(np.roll(keep, -o, 0), -o, 1) & ~dil(keep, width)
         if sh_dr.any() and sh_ul.any() and stable_opp[sh_dr].mean() - stable_opp[sh_ul].mean() > 0.25:
             st["shadow"] = dict(offset=int(o), opacity=0.45)
+        if st.get("colour_doubt") and not st.get("outline") and not st.get("shadow"):   # the dark edge that outvoted the letters is too soft for a band
+            st["shadow"] = dict(offset=2, opacity=0.5)
 
     # frame-exact start/end
     gxa, gya, gwa, gha = st["glyph_bbox"]

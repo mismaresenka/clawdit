@@ -131,43 +131,55 @@ def brief_texts(plan, A, sorted_from, notes):
         notes.append("captions: the brief mentions an emoji, which it gives only in words: add it from the crop, CHECK")
 
 
+HOLD_MAX = 6    # frames: a clip ending this close to the reference's end holds its last frame (unseen); further, the reel ends with it
+
+
 def synced_draft(plan, A, raw, work, synced):
     """Draft for a clip already cut to the reference's audio: every shot shows the clip at the same moment
-    (frames mapped by time, so a 24 fps clip in a 30 fps reel keeps its speed), except clips framed on black,
-    which are added clips and come from the reference."""
+    (frames mapped by time, so a 24 fps clip in a 30 fps reel keeps its speed). Shots that show someone else
+    than the reel's creator (a meme: face identity) and clips framed on black come from the reference.
+    A clip that ends early keeps its timing: up to HOLD_MAX frames short it holds its last frame, beyond that
+    the reel ends where the clip does (a long freeze looks broken; the approved clip ends there too)."""
+    import frames as fr
     from motion import probe
     p = probe(raw["path"]); rf, off, last = p["fps"], float(synced.get("offset_s", 0)), p["frames"]
     at = lambda f: int(round((f / A["fps"] + off) * rf))      # reference frame -> clip frame at the same moment
-    later = []
-    for s in A["shots"]:
+    end = min(A["frames"], int(np.ceil((last / rf - off) * A["fps"])))     # first reference frame past the clip's end
+    if A["frames"] - end > HOLD_MAX:
+        plan["timeline"] = dict(trim_end=A["frames"] - end)
+        plan["notes"].append("timeline: the clip ends %.2fs before the reference (it has frames 0-%d): the reel ends with it (trim_end %d; "
+                             "the reference audio is cut there too). Alternative: hold its last frame" % ((A["frames"] - end) / A["fps"], last - 1, A["frames"] - end))
+    faces = fr.face_ids(A["reference"], [(s["start_frame"], s["end_frame"]) for s in A["shots"]]) if len(A["shots"]) > 1 else [[]]
+    creator = next((f for f in faces if f), [])                # the reel's creator: the first shot that shows a face
+    src = os.path.relpath(raw["path"], work)
+    for s, f in zip(A["shots"], faces + [[]] * len(A["shots"])):
         if s.get("picture", 1) < 0.6:
             plan["segments"].append(dict(shot=s["id"], source="reference"))
             plan["notes"].append("%s: AUTO reference - only %d%% of the frame is picture (framed on black), so it is an added clip" % (s["id"], 100 * s["picture"]))
             continue
-        a, b = at(s["start_frame"]), at(s["end_frame"]); src = os.path.relpath(raw["path"], work)
-        if a >= last:                             # the clip ended before this shot: hold its last frame
-            plan["segments"].append(dict(shot=s["id"], source=src, mode="hold", source_in_frame=last - 1))
-            plan["notes"].append("%s: the clip ends before this shot (it has frames 0-%d): its last frame is held, CHECK - or end the reel "
-                                 "where the clip ends (timeline.trim_end)" % (s["id"], last - 1)); continue
-        cut = min(s["end_frame"], int(np.ceil((last / rf - off) * A["fps"])))     # first reference frame past the clip's end
-        if cut < s["end_frame"]:                  # timing kept exactly (a stretch would drift from the audio); the rest holds the last frame
-            plan.setdefault("split", {})[s["id"]] = [cut]
+        like = fr.likeness(f, creator) if f is not creator else 1.0
+        if len(A["shots"]) > 1 and like is not None and like < fr.OTHER_PERSON:
+            plan["segments"].append(dict(shot=s["id"], source="reference"))
+            plan["notes"].append("%s: AUTO reference - a meme: it shows someone else than the reel's creator (face likeness %.2f)" % (s["id"], like))
+            continue
+        if s is not A["shots"][0] and creator:
+            if like is None: plan["notes"].append("%s: no face to tell whether the creator or a meme: kept from the clip, CHECK" % s["id"])
+            elif like < fr.SAME_PERSON: plan["notes"].append("%s: face likeness to the creator %.2f, between same and other person: kept from the clip, CHECK" % (s["id"], like))
+        a, b = at(s["start_frame"]), at(s["end_frame"])
+        if a >= last:                             # the clip ended before this shot: hold its last frame (cut away by trim_end when long)
+            plan["segments"].append(dict(shot=s["id"], source=src, mode="hold", source_in_frame=last - 1)); continue
+        if end < s["end_frame"] and "timeline" not in plan:   # a few frames short: timing kept exactly, the rest holds the last frame
+            plan.setdefault("split", {})[s["id"]] = [end]
             plan["segments"] += [dict(shot=s["id"] + "a", source=src, mode="retime", source_in_frame=max(0, a), source_out_frame=last),
                                  dict(shot=s["id"] + "b", source=src, mode="hold", source_in_frame=last - 1)]
-            plan["notes"].append("%s: the clip ends %.2fs before the reference (it has frames 0-%d): its last frame is held for the last %d frames, "
-                                 "CHECK - or end the reel there (timeline.trim_end %d)" % (s["id"], (s["end_frame"] - cut) / A["fps"], last - 1,
-                                                                                             s["end_frame"] - cut, A["frames"] - cut))
+            plan["notes"].append("%s: the clip ends %d frames before the reference: its last frame is held for them" % (s["id"], s["end_frame"] - end))
         else:
-            seg = dict(shot=s["id"], source=src, mode="trim" if abs(rf - A["fps"]) < 1e-3 else "retime", source_in_frame=max(0, a))
-            if seg["mode"] == "retime": seg["source_out_frame"] = b
+            seg = dict(shot=s["id"], source=src, mode="trim" if abs(rf - A["fps"]) < 1e-3 and b <= last else "retime", source_in_frame=max(0, a))
+            if seg["mode"] == "retime": seg["source_out_frame"] = min(b, last)
             plan["segments"].append(seg)
-        if a < 0:   # shortcut: the clip starting after the reference hasn't been seen (offsets so far all 0): squeezed; hold frame 0 instead if it comes up
+        if a < 0:   # shortcut: clips always start with the reference audio (user, 2026-12-22); flagged if one doesn't
             plan["notes"].append("%s: the clip starts %.2fs after the reference: its start is squeezed into the shot, CHECK" % (s["id"], -a / rf))
-        plan["notes"].append("%s: AUTO synced - clip frames %d-%d at the reference's time (%.0f fps clip, audio offset %+.2fs)" % (s["id"], max(0, a), min(b, last), rf, off))
-        if s is not A["shots"][0]: later.append(s["id"])
-    if later:
-        plan["notes"].append("%s: the reference cuts to %s here. A meme or added clip the model doesn't perform comes from the reference: "
-                             "set its source to \"reference\", CHECK" % (", ".join(later), "a new shot" if len(later) == 1 else "new shots"))
+        plan["notes"].append("%s: AUTO synced - clip frames %d-%d at the reference's time (%.0f fps clip)" % (s["id"], max(0, a), min(b, last), rf))
 
 
 def frame_grid(path, out_png, tiles=28, height=220, cols=10):
@@ -262,6 +274,7 @@ def main(job):
     studio = {k: studio[k] for k in ("title", "captions", "brief") if k in studio}
     if studio: plan["studio"] = studio
     brief_texts(plan, A, studio, plan["notes"])
+    plan["notes"] += ["captions: %s %r %s" % (c["id"], c["text"], c["style"]["colour_doubt"]) for c in A["captions"] if c["style"].get("colour_doubt")]
     if synced:
         plan["synced"] = synced
         synced_draft(plan, A, raws[0], work, synced) if raws else sys.exit("synced job without its raw clip")
