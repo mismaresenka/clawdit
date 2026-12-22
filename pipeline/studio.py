@@ -108,8 +108,9 @@ def push(pg, job):
     pg.get_by_role("button", name="Submit for review").click(timeout=900_000)
     pg.get_by_text("Working…").wait_for(state="detached", timeout=900_000)
     pg.wait_for_load_state("networkidle"); pg.screenshot(path=os.path.join(work, "upload_after.png"))
-    if is_bulk:   # the bulk request stays in Editing while its other videos wait: check this file instead
-        if "No file yet." in open_file(pg, did): sys.exit("%s: submitted, but file %s shows no edit: check upload_after.png" % (job, did))
+    # a submitted bulk file leaves its bulk request (it can't be opened again), so trust the site's notice
+    if is_bulk:
+        if "Submitted for final review" not in pg.inner_text("body"): sys.exit("%s: no 'Submitted for final review' notice after submitting file %s: check upload_after.png" % (job, did))
     elif title in editing_titles(pg): sys.exit("%s: submitted, but %r is still waiting for a cut: check upload_after.png" % (job, title))
     plan["submitted"] = dict(deliverable=did, title=title, video=os.path.basename(video), at=time.strftime("%Y-%m-%d %H:%M"))
     json.dump(plan, open(plan_p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)

@@ -427,16 +427,15 @@ whole reference to its own audio: only the captions and the real meme are missin
 - **"Bulk edit request"**: one Editing entry holding several videos' files (files 1-3: three takes of concept 1,
   file 4: concept 6), each file with its own reference and brief. pull groups a request's files by reference, one job
   per reference, titled by the file's [Concept]. A normal request (one reference, several takes) is unchanged.
-  push now opens each job's own file and archives only that job's extra takes. What happened on the first try
-  (2026-12-22): archiving concept 1's extra takes (files 2, 3) made the site split the bulk entry - file 4 became
-  its own one-file request ("6. Let me show you a real sleeper build.", pushed fine as a normal request), and
-  concept 1 left Editing: Submitted shows "1. girls waking up ... Cut in Final QA · Cut sent 8 hours ago", and its
-  file 1 no longer opens (the deliverable link shows file 4). Checked read-only: files 2 and 3 sat in Archived as
-  "1. girls waking up ... 2 files"; file 1 was in no Editing list and not archived - the concept had gone to Final
-  QA with no cut ("0 saved edits" before). "Cut · sent 8 hours ago" is NOT an upload time (our fresh uploads showed
-  it too). Ops sent it back as a revision ("re edit") with our exact video already attached as the saved edit
-  (same MD5; uploaded outside the pipeline). Rule until the site's behaviour is known: in a bulk request, never
-  archive a concept's last sibling takes - upload to the file first, or ask.
+  push opens each job's own file and archives only that job's extra takes (files 2, 3 of concept 1 went fine,
+  4 -> 3 -> 2 active). Submitting a bulk file moves that file out of the bulk request into Final QA at once (the
+  bulk entry splits: the other concept became its own one-file request), so it can't be opened again: the first
+  push (2026-12-22 21:02) DID upload and submit the girls cut (upload_after.png: "Submitted for final review"),
+  then crashed re-opening the file and never wrote plan "submitted". I then misread the site as "moved to Final QA
+  with no cut" and told the user so; it was sent back ("re edit", our cut attached) and resubmitted as a
+  revision. Lessons: a bulk submit is confirmed by the "Submitted for final review" notice, not by re-opening the
+  file *(studio.push)*; before telling the user what happened on the site, check the job's upload_before/after.png.
+  "Cut · sent 8 hours ago" on Submitted is NOT an upload time (fresh uploads show it too).
 - **pull listed "edit saved" as a request**: a file button ("Open file 1 · edit saved") passed the title filter.
   Requests are only cards showing "N files · M saved edits". *(studio.request_titles)*
 - **A request sent back with "What to change"** (d4db56: "change font color"): its "original source" is then our own
