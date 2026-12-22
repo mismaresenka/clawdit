@@ -438,6 +438,13 @@ def case_synced():
         sys.path.insert(0, PIPE); import frames as fr
         F = fr.face_ids(real, [(0, 96), (96, 244)]); l = fr.likeness(F[1], F[0])
         check("synced: a meme's face is another person than the creator", l is not None and l < fr.OTHER_PERSON, str(l))
+        d = fr.scene_distance(real, [(0, 96), (96, 244)], 1, [0])
+        check("synced: the meme is another scene than her own shot (for memes without a face)", d > fr.OTHER_SCENE, "%.2f" % d)
+    own = next((p for p in (os.path.join(PIPE, "..", "references", x, "bailey_ref_16.mp4") for x in ("", "done")) if os.path.exists(p)), None)
+    if own:   # her back to the camera (no face), then sweater -> dress: same room, her own shots
+        sys.path.insert(0, PIPE); import frames as fr
+        R = [(0, 56), (56, 106), (106, 181), (181, 224), (224, 277)]; d = [fr.scene_distance(own, R, i, [2, 3, 4]) for i in (0, 1)]
+        check("synced: her own faceless shots are the same scene as her shots with a face", max(d) <= fr.OTHER_SCENE, str([round(x, 2) for x in d]))
 
 
 def case_run():

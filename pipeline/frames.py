@@ -55,6 +55,26 @@ def likeness(feats, ref_feats):
     return float(np.median([max(rec.match(f, g, cv2.FaceRecognizerSF_FR_COSINE) for g in ref_feats) for f in feats]))
 
 
+OTHER_SCENE = 0.52   # colour distance from her nearest own shot: own shots without a face 0.29-0.45 (ref_16), the meme 0.58 (ref_12)
+
+
+def scene_distance(path, ranges, of, mine, per=8):
+    """Colour distance (Bhattacharyya, HSV hue x saturation) from shot `of` to the nearest of the shots `mine`
+    (indexes into ranges, each [a, b) frames), each shot summed over `per` frames. A meme without a face is
+    another scene; her own shots share her room. shortcut: calibrated on one meme, recheck as memes come in."""
+    cap = cv2.VideoCapture(path)
+    def sig(a, b):
+        hs = []
+        for i in np.linspace(a, b - 1, per).astype(int):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(i)); ok, f = cap.read()
+            if not ok: continue
+            h = cv2.calcHist([cv2.cvtColor(cv2.resize(f, (160, 284)), cv2.COLOR_BGR2HSV)], [0, 1], None, [32, 32], [0, 180, 0, 256])
+            hs.append(cv2.normalize(h, h))
+        return sum(hs) / len(hs)
+    s = sig(*ranges[of])
+    return min(float(cv2.compareHist(s, sig(*ranges[j]), cv2.HISTCMP_BHATTACHARYYA)) for j in mine)
+
+
 def _decode(path, width=540, every=1):
     from motion import probe
     p = probe(path); w = width; h = int(round(p["height"] * width / p["width"] / 2) * 2)

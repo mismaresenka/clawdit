@@ -69,8 +69,8 @@ next to the user's media or videos.
    sort_inbox pairs them by sound ("same audio as ..."), one job per clip. prepare drafts every shot from the
    clip at the same moment (`retime` from a 24 fps clip is the frame-rate conversion, not slow motion), so
    step 3 is only: which later shot is a meme or added clip she doesn't perform? A face model already takes
-   shots with another person's face from the reference ("a meme" note); check the CHECK notes (no face, or an
-   unsure likeness) by eye and give a meme `"source": "reference"` (the clip often has an AI remake; never
+   shots with another person's face from the reference ("a meme" note), and a shot with no face in another scene
+   than her own shots too ("a meme without a face", CHECK: one meme calibrated it); check the CHECK notes by eye and give a meme `"source": "reference"` (the clip often has an AI remake; never
    keep it). A clip that ends early: up to 6 frames are held, more ends the reel with the clip (`trim_end`).
    Each clip is one video; `clean.py` moves the reference to `references/done/` (still used for pairing). Drop OCR "captions"
    that are text inside the meme footage (signs, its own caption): it comes from the reference with them.

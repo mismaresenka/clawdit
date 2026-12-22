@@ -137,7 +137,8 @@ HOLD_MAX = 6    # frames: a clip ending this close to the reference's end holds 
 def synced_draft(plan, A, raw, work, synced):
     """Draft for a clip already cut to the reference's audio: every shot shows the clip at the same moment
     (frames mapped by time, so a 24 fps clip in a 30 fps reel keeps its speed). Shots that show someone else
-    than the reel's creator (a meme: face identity) and clips framed on black come from the reference.
+    than the reel's creator (a meme: face identity), later shots with no face in another scene than her own shots
+    (a meme without a face: colour distance) and clips framed on black come from the reference.
     A clip that ends early keeps its timing: up to HOLD_MAX frames short it holds its last frame, beyond that
     the reel ends where the clip does (a long freeze looks broken; the approved clip ends there too)."""
     import frames as fr
@@ -151,6 +152,8 @@ def synced_draft(plan, A, raw, work, synced):
                              "the reference audio is cut there too). Alternative: hold its last frame" % ((A["frames"] - end) / A["fps"], last - 1, A["frames"] - end))
     faces = fr.face_ids(A["reference"], [(s["start_frame"], s["end_frame"]) for s in A["shots"]]) if len(A["shots"]) > 1 else [[]]
     creator = next((f for f in faces if f), [])                # the reel's creator: the first shot that shows a face
+    ranges = [(s["start_frame"], s["end_frame"]) for s in A["shots"]]
+    mine = [i for i, f in enumerate(faces) if f and fr.likeness(f, creator) >= fr.SAME_PERSON]   # her own shots, by face
     src = os.path.relpath(raw["path"], work)
     for s, f in zip(A["shots"], faces + [[]] * len(A["shots"])):
         if s.get("picture", 1) < 0.6:
@@ -162,9 +165,15 @@ def synced_draft(plan, A, raw, work, synced):
             plan["segments"].append(dict(shot=s["id"], source="reference"))
             plan["notes"].append("%s: AUTO reference - a meme: it shows someone else than the reel's creator (face likeness %.2f)" % (s["id"], like))
             continue
-        if s is not A["shots"][0] and creator:
-            if like is None: plan["notes"].append("%s: no face to tell whether the creator or a meme: kept from the clip, CHECK" % s["id"])
-            elif like < fr.SAME_PERSON: plan["notes"].append("%s: face likeness to the creator %.2f, between same and other person: kept from the clip, CHECK" % (s["id"], like))
+        if s is not A["shots"][0] and creator and like is None:   # no face: another scene than her own shots is a meme
+            d = fr.scene_distance(A["reference"], ranges, A["shots"].index(s), mine)
+            if d > fr.OTHER_SCENE:
+                plan["segments"].append(dict(shot=s["id"], source="reference"))
+                plan["notes"].append("%s: AUTO reference - a meme without a face: another scene than her own shots (colour distance %.2f > %.2f), CHECK" % (s["id"], d, fr.OTHER_SCENE))
+                continue
+            plan["notes"].append("%s: no face, same scene as her own shots (colour distance %.2f <= %.2f): kept from the clip" % (s["id"], d, fr.OTHER_SCENE))
+        if s is not A["shots"][0] and creator and like is not None:
+            if like < fr.SAME_PERSON: plan["notes"].append("%s: face likeness to the creator %.2f, between same and other person: kept from the clip, CHECK" % (s["id"], like))
         a, b = at(s["start_frame"]), at(s["end_frame"])
         if a >= last:                             # the clip ended before this shot: hold its last frame (cut away by trim_end when long)
             plan["segments"].append(dict(shot=s["id"], source=src, mode="hold", source_in_frame=last - 1)); continue

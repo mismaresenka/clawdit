@@ -44,8 +44,6 @@ add new gaps, delete closed ones. A gap seen in two or more jobs is next in line
   👨🏻‍💼 as three glyphs. On a plated caption, paste the reference's own emoji instead (`paste_reference`,
   job baley_ref_12): exact on any OS. Fix idea if it repeats: find the emoji's box from the caption layout
   automatically. Over video (no plate) it would carry the reference's background.
-- **Synced clips: a meme with no face** (an object, text, an animal) is not caught by the face rule; such shots
-  are flagged CHECK and taken from the clip. Look at them (ref_16 shot01 was her own shot, no face visible).
 - **Two caption boxes that touch** (Instagram's per-line white boxes) are joined with a smooth inner curve in
   the reference; ours meet with square inner corners. Barely visible.
 - **A fade can't start before its segment** (the reference's fade began in the previous shot; ours starts
@@ -408,9 +406,12 @@ whole reference to its own audio: only the captions and the real meme are missin
   pixels are on screen (diff 15 of 28 on ref_14). *(caption.lift_mask, render, verify; tests case_trim/lift,
   "lift: cream text...")* The 15 lyric captions were timed by hand from the text band (OCR missed 2): a band-change
   detector for one-phrase-at-a-time lyrics would make that automatic.
-- **Faceless meme detection by scene colour doesn't work yet**: shot-to-first-shot colour distance (Bhattacharyya,
-  HSV 32x32) was 0.37-0.52 for her own outfit changes (ref_16) and 0.58 for the only meme (ref_12): no margin.
-  Faceless later shots stay CHECK; calibrate again once more memes have come in.
+- **Memes without a face (user asked for a scene check)**: a later shot with no face is compared with her nearest own
+  shot (a face matching the creator's): colour distance (Bhattacharyya, HSV 32x32, 8 frames per shot) above 0.52 is
+  another scene, so it comes from the reference (CHECK). Measured: her faceless shots 0.29 and 0.45 (ref_16: her back,
+  sweater -> dress), the meme 0.58 (ref_12). Against the first shot only, her outfit change scored 0.52 (no margin),
+  so the nearest own shot it is. One meme calibrates it: recheck the threshold with every new meme.
+  *(frames.scene_distance, prepare.synced_draft; tests in case_synced)*
 - **Emoji drawn by Segoe on Windows** (😩 ref_13, ✨ ref_20) look different from Apple's in the reference.
   `paste_reference` can copy them when it matters.
 - **Slow**: 10 jobs took 6m24s in run.py; most of the remaining time was by-hand caption fixes (ref_14 alone).
