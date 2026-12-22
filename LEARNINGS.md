@@ -427,12 +427,17 @@ whole reference to its own audio: only the captions and the real meme are missin
 - **"Bulk edit request"**: one Editing entry holding several videos' files (files 1-3: three takes of concept 1,
   file 4: concept 6), each file with its own reference and brief. pull groups a request's files by reference, one job
   per reference, titled by the file's [Concept]. A normal request (one reference, several takes) is unchanged.
-  push for a bulk request is NOT handled: it would stop (title not in the Editing list / more than one active file)
-  before uploading. Decide with the user how the site expects bulk cuts before pushing them.
+  push now opens each job's own file and archives only that job's extra takes. What happened on the first try
+  (2026-12-22): archiving concept 1's extra takes (files 2, 3) made the site split the bulk entry - file 4 became
+  its own one-file request ("6. Let me show you a real sleeper build.", pushed fine as a normal request), and
+  concept 1 left Editing: Submitted shows "1. girls waking up ... Cut in Final QA · Cut sent 8 hours ago", and its
+  file 1 no longer opens (the deliverable link shows file 4). Not uploaded; asked the user. Until that is
+  understood, check a bulk concept's state on the Submitted tab before archiving anything.
 - **A request sent back with "What to change"** (d4db56: "change font color"): its "original source" is then our own
   submitted cut (byte-identical), not a raw take. pull now reports "REVISION <title> -> <job>: <feedback>" and
   downloads nothing; redo the old job (prepare keeps plan.json), render, verify; push later must REPLACE the edit
-  ("Replace edit file" button; plan's earlier `submitted` kept as `submitted_before`) - push doesn't do that yet.
+  ("Replace edit file" button; plan's earlier `submitted` kept as `submitted_before`): push does it, checking the
+  file's title matches and that the page still shows "What to change". Pushed fine.
   This one was the white-read-as-black caption bug fixed earlier today: re-analysis alone fixed it. *(studio.revision)*
 - **Two-part brief, one take per part** (girls/guys waking up: 2 takes of part 1, 1 of part 2): the matcher gave
   part 2's only take to part 1 (score 0.75, she lies down in both) and then sent part 2 to the reference ("its

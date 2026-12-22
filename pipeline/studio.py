@@ -33,23 +33,30 @@ def job_upload(job):
     return keep, [i for i in ids if i != keep], video
 
 
-def open_file(pg, did):
-    """Open one file of a request; returns the page text. Checks the panel really shows that file."""
+def open_file(pg, did, own_cut=None):
+    """Open one file of a request; returns the page text. Checks the panel really shows that file: its source is
+    the raw take d_<id>, or, on a request sent back for changes, our own earlier cut (own_cut: its file name)."""
     pg.goto("%s/pipeline?deliverable=%s" % (SITE, did), wait_until="networkidle"); pg.wait_for_timeout(1500)
     if pg.locator("input[type=email]").count(): sys.exit("signed out: run python pipeline/studio.py login, then retry")
     src = pg.get_by_role("link", name="Download original source").first.get_attribute("href") or ""
-    if did not in src: sys.exit("could not open file %s (panel shows %s)" % (did, re.sub(r"\?.*", "", src.rsplit("/", 1)[-1])))
+    name = re.sub(r"\?.*", "", src.rsplit("/", 1)[-1])
+    if did not in src and not (own_cut and own_cut(name)): sys.exit("could not open file %s (panel shows %s)" % (did, name))
     return pg.inner_text("body")
+
+
+def bulk(text):
+    """A "Bulk edit request" holds several videos' files: other files may stay active after ours is delivered."""
+    return re.search(r"Bulk edit request · \d+ active files", text) is not None
 
 
 def active_files(text):
     m = re.search(r" · (\d+) active files", text); return int(m.group(1)) if m else None
 
 
-def archive_extra(pg, keep, extra):
+def archive_extra(pg, keep, extra, own=None):
     """Studio rule: a request with several files leaves the Editing list only when one file is left, and
     uploading to each file duplicates the cut. So archive the others first (undo: Editing > Archived)."""
-    if extra and active_files(open_file(pg, keep)) == 1: return     # already done (a rerun)
+    if not extra or active_files(open_file(pg, keep, own)) == 1: return     # nothing to archive, or already done (a rerun)
     for did in extra:
         n = active_files(open_file(pg, did))
         # "Archive file" acts on the open (selected) file and asks on the page: "Archive 1 selected file?"
@@ -57,7 +64,7 @@ def archive_extra(pg, keep, extra):
         pg.get_by_role("button", name="Archive file", exact=True).click()
         if "Archive 1 selected file?" not in pg.inner_text("body"): sys.exit("archiving %s: confirmation for 1 file not shown, stopped" % did)
         pg.get_by_role("button", name="Confirm archive", exact=True).click(); pg.wait_for_timeout(3000)
-        left = active_files(open_file(pg, keep))
+        left = active_files(open_file(pg, keep, own))
         if n is None or left != n - 1: sys.exit("archiving %s: active files %s -> %s, check Editing > Archived" % (did, n, left))
         print("   archived extra file %s (%d left)" % (did, left))
 
@@ -73,23 +80,31 @@ def push(pg, job):
     did, extra, video = job_upload(job); work = os.path.join(job, ".work"); plan_p = os.path.join(work, "plan.json")
     plan = json.load(open(plan_p, encoding="utf-8"))
     if plan.get("submitted"): print("%s: SKIP, already submitted %s" % (job, plan["submitted"]["at"])); return
-    open_file(pg, did)
-    # the request page keeps showing "Choose edit file" after a cut is sent, so check the Editing list instead
-    m = re.search(r"\n([^\n]+)\n[^\n]* · ELM-[A-Z0-9]+ · Due", pg.inner_text("body"))
+    before = plan.get("submitted_before")      # sent back for changes: the panel's source is our earlier cut
+    own = (lambda name: before and before.get("deliverable") == did and name.endswith(".mp4") and not name.startswith("d_")) if before else None
+    text = open_file(pg, did, own)
+    m = re.search(r"\n([^\n]+)\n[^\n]* · ELM-[A-Z0-9]+ · Due", text)
     if not m: sys.exit("%s: request %s not found on the site" % (job, did))
-    title = m.group(1).strip()
-    if title not in editing_titles(pg): print("%s: SKIP, %r is no longer waiting for a cut" % (job, title)); return
-    archive_extra(pg, did, extra)
-    if active_files(open_file(pg, did)) != 1: sys.exit("%s: more than one file still active, not uploading" % job)
+    title = m.group(1).strip(); is_bulk = bulk(text)
+    if before and before.get("title") != title: sys.exit("%s: revision of %r but the file shows %r, not uploading" % (job, before.get("title"), title))
+    if before and "What to change" not in text: print("%s: SKIP, %r has no change request" % (job, title)); return
+    # the request page keeps showing "Choose edit file" after a cut is sent, so check the Editing list instead
+    if not is_bulk and title not in editing_titles(pg): print("%s: SKIP, %r is no longer waiting for a cut" % (job, title)); return
+    if is_bulk and "No file yet." not in open_file(pg, did): print("%s: SKIP, file %s of the bulk request already has an edit" % (job, did)); return
+    archive_extra(pg, did, extra, own)
+    left = active_files(open_file(pg, did, own))
+    if left != 1 and not is_bulk: sys.exit("%s: more than one file still active, not uploading" % job)
     with pg.expect_file_chooser() as fc:
-        pg.get_by_role("button", name="Choose edit file").click()
+        pg.get_by_role("button", name=re.compile(r"^(Choose|Replace) edit file$")).click()
     fc.value.set_files(video)
     pg.screenshot(path=os.path.join(work, "upload_before.png"))
     # the site processes the chosen file first ("Working..."); longer videos take a while
     pg.get_by_role("button", name="Submit for review").click(timeout=900_000)
     pg.get_by_text("Working…").wait_for(state="detached", timeout=900_000)
     pg.wait_for_load_state("networkidle"); pg.screenshot(path=os.path.join(work, "upload_after.png"))
-    if title in editing_titles(pg): sys.exit("%s: submitted, but %r is still waiting for a cut: check upload_after.png" % (job, title))
+    if is_bulk:   # the bulk request stays in Editing while its other videos wait: check this file instead
+        if "No file yet." in open_file(pg, did): sys.exit("%s: submitted, but file %s shows no edit: check upload_after.png" % (job, did))
+    elif title in editing_titles(pg): sys.exit("%s: submitted, but %r is still waiting for a cut: check upload_after.png" % (job, title))
     plan["submitted"] = dict(deliverable=did, title=title, video=os.path.basename(video), at=time.strftime("%Y-%m-%d %H:%M"))
     json.dump(plan, open(plan_p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     print("%s: submitted %s as %r (now in review)" % (job, os.path.basename(video), title))

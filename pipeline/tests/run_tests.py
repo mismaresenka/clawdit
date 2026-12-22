@@ -346,6 +346,7 @@ def case_brief():
          'Part 2: "guys waking up:" in the same spot for the rest of the clip."\nShow from the opening.\n\n[How to Shoot]\nVertical')   # bulk request, 2026-12-22
     check("brief: two parts placed 'at the top' / 'in the same spot'", studio.brief_captions(t) == ["girls waking up:", "guys waking up:"], str(studio.brief_captions(t)))
     t = "4. When he tells\nBailey Lawson · ELM-E09TF · Due 2026-12-24 · Assigned to you\nWhat to change\n\nchange font color\n\n[VIRAL REEL BRIEF]\n\n[Reel Plan]"
+    check("studio: a bulk request is told from a normal one", studio.bulk("Refresh\nBulk edit request · 4 active files\nFile 1") and not studio.bulk("4. When he tells · 1 active files"))
     check("studio: a request sent back carries the reviewer's change", studio.revision(t) == "change font color" and studio.revision("[VIRAL REEL BRIEF]\nx") is None, repr(studio.revision(t)))
     t = '[Text Overlay]\nExact English audience copy: "He asked for pics :(((" and an emoji in the middle. Keep it."\nShow'
     check("brief: single caption ends before where it goes", studio.brief_captions(t) == ["He asked for pics :((("], str(studio.brief_captions(t)))
