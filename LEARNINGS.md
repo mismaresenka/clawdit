@@ -407,3 +407,8 @@ whole reference to its own audio: only the captions and the real meme are missin
 - **Emoji drawn by Segoe on Windows** (😩 ref_13, ✨ ref_20) look different from Apple's in the reference.
   `paste_reference` can copy them when it matters.
 - **Slow**: 10 jobs took 6m24s in run.py; most of the remaining time was by-hand caption fixes (ref_14 alone).
+- **An outline over moving footage isn't found** (ref_18: thick dark outline, but the band isn't the same across
+  frames over a moving pink top), so the draft gets only the soft-shadow fallback. Outline added in the plan; if it
+  repeats, measure the outline on the single best frame when the stable band is empty.
+- **Redoing a cleaned job: keep `output.path`** from the cleaned plan.json when rebuilding the plan from
+  plan.draft.json, or the render takes the old name for another job's and writes "<name> (job).mp4" beside it.
