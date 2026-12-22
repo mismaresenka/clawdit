@@ -30,8 +30,9 @@ add new gaps, delete closed ones. A gap seen in two or more jobs is next in line
   it. Workaround: set the text's line breaks by eye, and drop `style.lines` with a `center` so it's drawn
   as one centred block.
 - **Caption missed on busy footage** (698d09: cream serif over a red hoodie, OCR found only 'going' for
-  1 s, colours inverted): the draft draws the whole sentence in that tiny box. Workaround: write the
-  style by hand (measure colour and block on a reference frame), start/end over the whole shot.
+  1 s, colours inverted): since 2026-12-23 the PP-OCRv6 detector finds the whole 2-line caption with the
+  right words and timing. Its colour still comes out black: plain text is only ever white or black
+  (`analyze_ref.line_from_event`), so cream needs its colour set by hand, measured on a reference frame.
 - **Reference ends with her walking past the camera, the take with her walking up to it** (cc2e84):
   verify reads the walk-up as stopping the recording, so the cut ends as the jacket drops, without the
   2 s walk-off. Only fixed when the reference's own ending measures as a walk-up (see below).
@@ -491,8 +492,10 @@ detector instead of CRAFT:
   0.05 s a frame. It found the same lines as the medium model (62 MB) at full size, which takes 0.97 s.
   DB post-processing uses the model's settings: probability 0.2, box score 0.45, unclip 1.4, ImageNet mean/std
   on BGR.
-  - **What it adds:** a box no Tesseract line spans (60% of its width) is read by PP-OCR and added as a hit
-    (`reader="pp"`) *(textfind.det_hits)*.
+  - **What it adds:** a box no Tesseract line spans (60% of its width and half its height) is read by PP-OCR
+    and added as a hit (`reader="pp"`) *(textfind.det_hits)*. Half the box's own height, not the shorter
+    box's: ref_14's tall curved header line overlaps "favorite holiday?" by a third of its height and was
+    taken as read.
   - **Fixed:** 698d09's cream serif over the red hoodie (one 2-line caption now) and d191ed's first line.
     Captions with the right words: 23/27 → 25/27. The two left are cc2e84 (the reference's own "istead") and
     ref_12's hook (its two boxed lines come out as two captions, a grouping gap).
@@ -509,7 +512,18 @@ detector instead of CRAFT:
   - **Still comes through** (text that really is on screen; the agent drops it, as the skill says):
     - 5 more sign fragments in ref_12's restaurant meme (6 were there before);
     - 0.6 s of 56a63d's T-shirt print ("noun) / weird h").
-  - **Time:** PP work is about 5 s per reel (ref_16 profile: detector 1.7 s, its reads 1.8 s, line re-reads 1.9 s).
-    Whole runs this night were noisy (the machine had 1 GB free; one background run was stopped for memory). Our
-    analysis peaks at 330 MB (266 MB without PP).
+  - **Time** (profiled, per reel): the detector adds 3.5 s (ref_16) to 10 s (cc2e84), the line re-reads 2-4 s.
+    The slow part is PP reading each new box (about 0.13 s each, 60 on cc2e84), not the detector (0.08 s a
+    frame). Faster if needed: read a box that sits where the previous detector frame's box was only once.
+    Whole runs can't show it on this machine: identical runs differed by 20 s with 1-2 GB free (one
+    background run was stopped for memory). Our analysis peaks at 330 MB (266 MB without PP).
+  - **Still open:**
+    - Cream text comes out black (see "Caption missed on busy footage").
+    - ref_12's hook: its two boxed lines are two captions.
+    - ref_14's header comes out as two captions ("men over 40, what's your / mine comes with hallmark /
+      movies and eggnog" and "favorite holiday?"), with "moviesandeggnog" unspaced. The header is lifted
+      from the reference anyway.
+    - Sign text in a meme: proposed fix, drop captions whose whole time lies inside a shot the draft takes
+      from the reference (not built: one reference with a sign-filled meme so far).
+    - The fuller-reading rule has no regression test of its own (the cc2e84 benchmark covers it).
 

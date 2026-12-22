@@ -161,8 +161,9 @@ def det_hits(bgr, hits, min_h=16):
     except Exception: return []
     ov = lambda a, b, i: max(0, min(a[i] + a[i + 2], b[i] + b[i + 2]) - max(a[i], b[i]))
     # read already: a Tesseract line spanning most of the box's width (the box has padding, and an emoji Tesseract
-    # skips); a fragment ('going' in its line) is not
-    read = lambda b, r: ov(b, r, 0) >= 0.6 * b[2] and ov(b, r, 1) >= 0.5 * min(b[3], r[3])
+    # skips) and half its height; a fragment ('going' in its line) is not, nor the line next to a tall curved one
+    # (ref_14's header 'men over 40, what's your' overlaps 'favorite holiday?' by a third of its height)
+    read = lambda b, r: ov(b, r, 0) >= 0.6 * b[2] and ov(b, r, 1) >= 0.5 * b[3]
     out = []
     H, W = bgr.shape[:2]
     for b in boxes:

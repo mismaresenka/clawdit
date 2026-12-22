@@ -290,13 +290,18 @@ def case_ocr():
           got == ["eating isn’t going to make", "you happy.."], str(got))
     real_det, real_read = tf.pp_detect, tf.pp_read
     try:
-        tf.pp_detect = lambda f: [[0, 40, 300, 40], [100, 200, 400, 40], [100, 300, 300, 40], [100, 400, 300, 10], [100, 500, 300, 40]]
-        reads = iter([("That’s our spirit", 0.99), ("中文 text", 0.99)])
+        tf.pp_detect = lambda f: [[0, 40, 300, 40], [100, 200, 400, 40], [100, 300, 300, 40], [100, 400, 300, 10], [100, 500, 300, 40], [100, 600, 400, 90]]
+        reads = iter([("That’s our spirit", 0.99), ("中文 text", 0.99), ("men over 40, what’s your", 0.97)])
         tf.pp_read = lambda c: next(reads)
-        got = tf.det_hits(np.zeros((720, 720, 3), np.uint8), [dict(bbox=[110, 305, 260, 30]), dict(bbox=[300, 505, 60, 30])])
+        got = tf.det_hits(np.zeros((720, 720, 3), np.uint8), [dict(bbox=[110, 305, 260, 30]), dict(bbox=[300, 505, 60, 30]), dict(bbox=[150, 660, 300, 50])])
     finally: tf.pp_detect, tf.pp_read = real_det, real_read
-    check("ocr: detector boxes at the frame's edge, already read by Tesseract or tiny are skipped; a non-Latin read is dropped",
-          [(h["text"], h["bbox"], h["reader"]) for h in got] == [("That’s our spirit", [100, 200, 400, 40], "pp")], str(got))
+    check("ocr: detector boxes at the frame's edge, already read by Tesseract or tiny are skipped; a non-Latin read is dropped; "
+          "a tall line touching the next one is still read (ref_14 header)",
+          [(h["text"], h["bbox"], h["reader"]) for h in got] == [("That’s our spirit", [100, 200, 400, 40], "pp"), ("men over 40, what’s your", [100, 600, 400, 90], "pp")], str(got))
+    gl = lambda y: dict(text="x", start=0, end=100, style=dict(plate=False, text_color=[255, 255, 255], glyph_bbox=[100, y, 300, 50]))
+    n_touch, n_over = len(analyze_ref.group_blocks([gl(100), gl(149)], 720)), len(analyze_ref.group_blocks([gl(100), gl(135)], 720))
+    check("ocr: lines whose glyph boxes touch (1 px) stack into one block, lines overlapping 30% don't (698d09)",
+          (n_touch, n_over) == (1, 2), str((n_touch, n_over)))
     ref = next((p for p in (os.path.join(PIPE, "..", "references", x, "bailey_ref_16.mp4") for x in ("", "done")) if os.path.exists(p)), None)
     if ref:   # a line Tesseract voted 'melgetting formy first' in job bailey_ref_16
         cap = cv2.VideoCapture(ref); crops = []
