@@ -368,3 +368,11 @@ whole reference to its own audio: only the captions and the real meme are missin
   rebuilt as one 2-line caption with boxes measured on a reference frame, Roboto Medium. Its emoji 👨🏻‍💼 is a ZWJ
   sequence (three glyphs on Windows): pasted from the reference frame instead (`paste_reference`), with line 1's
   text and glyph box starting at the colon so nothing pokes out.
+- **Clip shorter than its reference** (00027 ends 0.78 s before ref_17; 00031, 00045, 00046 by 2-3 frames): stretching
+  it to fill the shot drifts it out of sync with the audio. The draft keeps the exact time mapping, splits the shot
+  where the clip ends and holds its last frame (CHECK; the alternative is `timeline.trim_end` there).
+  *(prepare.synced_draft; test "a clip ending early")*
+- **A held frame from a 24 fps source lasted 25% too long** (93 frames instead of 90): `tpad` spaces its clones at
+  the source's frame rate, so render now sets timestamps after it (hold, and trim's pad_start/pad_end too). Earlier
+  phone takes at ~30 fps hid it. *(render; test case_synced/short)*
+

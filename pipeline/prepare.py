@@ -144,15 +144,26 @@ def synced_draft(plan, A, raw, work, synced):
             plan["segments"].append(dict(shot=s["id"], source="reference"))
             plan["notes"].append("%s: AUTO reference - only %d%% of the frame is picture (framed on black), so it is an added clip" % (s["id"], 100 * s["picture"]))
             continue
-        a, b = at(s["start_frame"]), at(s["end_frame"])
-        seg = dict(shot=s["id"], source=os.path.relpath(raw["path"], work), mode="trim" if abs(rf - A["fps"]) < 1e-3 else "retime", source_in_frame=a)
-        if seg["mode"] == "retime": seg["source_out_frame"] = b
-        if a < 0 or b > last:
-            seg["source_in_frame"], seg["mode"], seg["source_out_frame"] = max(0, a), "retime", min(b, last)
-            plan["notes"].append("%s: the clip has no frames for %s of this shot (clip frames %d-%d needed, it has 0-%d): stretched what there is, CHECK"
-                                 % (s["id"], "the start" if a < 0 else "the end", a, b, last - 1))
-        plan["segments"].append(seg)
-        plan["notes"].append("%s: AUTO synced - clip frames %d-%d at the reference's time (%.0f fps clip, audio offset %+.2fs)" % (s["id"], a, b, rf, off))
+        a, b = at(s["start_frame"]), at(s["end_frame"]); src = os.path.relpath(raw["path"], work)
+        if a >= last:                             # the clip ended before this shot: hold its last frame
+            plan["segments"].append(dict(shot=s["id"], source=src, mode="hold", source_in_frame=last - 1))
+            plan["notes"].append("%s: the clip ends before this shot (it has frames 0-%d): its last frame is held, CHECK - or end the reel "
+                                 "where the clip ends (timeline.trim_end)" % (s["id"], last - 1)); continue
+        cut = min(s["end_frame"], int(np.ceil((last / rf - off) * A["fps"])))     # first reference frame past the clip's end
+        if cut < s["end_frame"]:                  # timing kept exactly (a stretch would drift from the audio); the rest holds the last frame
+            plan.setdefault("split", {})[s["id"]] = [cut]
+            plan["segments"] += [dict(shot=s["id"] + "a", source=src, mode="retime", source_in_frame=max(0, a), source_out_frame=last),
+                                 dict(shot=s["id"] + "b", source=src, mode="hold", source_in_frame=last - 1)]
+            plan["notes"].append("%s: the clip ends %.2fs before the reference (it has frames 0-%d): its last frame is held for the last %d frames, "
+                                 "CHECK - or end the reel there (timeline.trim_end %d)" % (s["id"], (s["end_frame"] - cut) / A["fps"], last - 1,
+                                                                                             s["end_frame"] - cut, A["frames"] - cut))
+        else:
+            seg = dict(shot=s["id"], source=src, mode="trim" if abs(rf - A["fps"]) < 1e-3 else "retime", source_in_frame=max(0, a))
+            if seg["mode"] == "retime": seg["source_out_frame"] = b
+            plan["segments"].append(seg)
+        if a < 0:   # shortcut: the clip starting after the reference hasn't been seen (offsets so far all 0): squeezed; hold frame 0 instead if it comes up
+            plan["notes"].append("%s: the clip starts %.2fs after the reference: its start is squeezed into the shot, CHECK" % (s["id"], -a / rf))
+        plan["notes"].append("%s: AUTO synced - clip frames %d-%d at the reference's time (%.0f fps clip, audio offset %+.2fs)" % (s["id"], max(0, a), min(b, last), rf, off))
         if s is not A["shots"][0]: later.append(s["id"])
     if later:
         plan["notes"].append("%s: the reference cuts to %s here. A meme or added clip the model doesn't perform comes from the reference: "

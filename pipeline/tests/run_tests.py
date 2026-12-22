@@ -65,6 +65,13 @@ def case_trim():
     check("trim: font is condensed", c and "Condensed" in c[0]["style"]["font"]["name"], c and c[0]["style"]["font"]["name"])
     check("trim: draft uses trim", P["segments"][0].get("mode") == "trim", str(P["segments"]))
     render_verify("case_trim", P, "draft")
+    sys.path.insert(0, PIPE); from caption import anchor_box; from analyze_ref import get_frame; import numpy as np, cv2
+    st = A["captions"][0]["style"]; ax, ay, aw, ah = anchor_box(st); box = [ax + aw // 4, ay + 2, aw // 3, ah - 4]
+    render_verify("case_trim", dict(P, captions=[dict(P["captions"][0], paste_reference=[dict(frame=10, bbox=box)])]), "paste")
+    png = cv2.imread(os.path.join(d, ".work", "caption_png", "cap00.png")).astype(float); k = 1080 / A["width"]
+    want = cv2.resize(get_frame(A["reference"], 10)[box[1]:box[1] + box[3], box[0]:box[0] + box[2]], (round(box[2] * k), round(box[3] * k))).astype(float)
+    at = lambda dx: float(np.abs(png[round(2 * k):round(2 * k) + want.shape[0], round(aw // 4 * k) + dx:round(aw // 4 * k) + dx + want.shape[1]] - want).mean())
+    check("trim: paste_reference puts the reference's pixels at their place in the caption", at(0) < 4 and at(0) < at(8) - 4, "err %.1f in place, %.1f shifted 8 px" % (at(0), at(8)))
     # split the shot: the take fades to white over its last 6 frames, then the reference takes over
     flash = dict(P, split={"shot00": [60]}, segments=[dict(P["segments"][0], shot="shot00a", fade_out=dict(frames=6, color=[255, 255, 255])),
                                                        dict(shot="shot00b", source="reference")])
@@ -354,8 +361,9 @@ def case_inbox():
 
 
 def case_synced():
-    """A 24 fps clip already cut to a reference's audio (references/ folder, user-supplied): paired by sound,
-    one job per clip with the reference copied, every shot drafted from the clip at the same moment."""
+    """Clips already cut to a reference's audio (references/ folder, user-supplied), 24 fps in a 30 fps reel:
+    paired by sound, one job per clip with the reference copied, every shot drafted from the clip at the same
+    moment; a clip that ends early keeps its timing and holds its last frame."""
     d = os.path.join(WORK, "case_synced"); shutil.rmtree(d, ignore_errors=True)
     inbox, refs, jobs = (os.path.join(d, n) for n in ("inbox", "references", "jobs"))
     for p in (inbox, refs, jobs): os.makedirs(p)
@@ -364,23 +372,25 @@ def case_synced():
     for name, rate in (("vid_a.mp4", 1.7), ("vid_b.mp4", 2.9)):        # two references, different sound
         ff("-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=3", "-f", "lavfi", "-i", beeps(rate), "-shortest",
            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", os.path.join(refs, name))
-    ff("-f", "lavfi", "-i", "testsrc=s=288x500:r=24:d=3.5", "-i", os.path.join(refs, "vid_a.mp4"), "-map", "0:v", "-map", "1:a",
-       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", os.path.join(inbox, "clip_00018.mp4"))
+    for clip, ref, dur in (("clip_00018.mp4", "vid_a.mp4", 3.5), ("clip_00027.mp4", "vid_b.mp4", 2.5)):   # longer / 0.5 s short
+        ff("-f", "lavfi", "-i", "testsrc=s=288x500:r=24:d=%s" % dur, "-i", os.path.join(refs, ref), "-map", "0:v", "-map", "1:a", "-t", str(dur),
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", os.path.join(inbox, clip))
     code, out = sh(os.path.join(PIPE, "sort_inbox.py"), "--inbox", inbox, "--jobs", jobs)
     G = json.load(open(os.path.join(inbox, ".groups.json"))) if code == 0 else {"groups": []}
-    g = G["groups"][0] if len(G["groups"]) == 1 else {}
-    check("synced: clip paired with its reference by audio", g.get("reference") == "vid_a.mp4" and g.get("confidence") == "high"
-          and abs(g.get("synced", {}).get("offset_s", 9)) < 0.02, str(G["groups"]) + out[-300:])
+    pairs = sorted((g["raws"][0], g["reference"], g["confidence"], abs(g.get("synced", {}).get("offset_s", 9)) < 0.02) for g in G["groups"])
+    check("synced: clips paired with their references by audio", pairs == [("clip_00018.mp4", "vid_a.mp4", "high", True),
+          ("clip_00027.mp4", "vid_b.mp4", "high", True)], str(G["groups"]) + out[-300:])
     sh(os.path.join(PIPE, "sort_inbox.py"), "--apply", "--inbox", inbox, "--jobs", jobs)
-    j = os.path.join(jobs, os.listdir(jobs)[0]) if len(os.listdir(jobs)) == 1 else d
-    check("synced: reference copied into the job, kept in references/", sorted(os.listdir(j)) == [".work", "clip_00018.mp4", "vid_a.mp4"]
-          and os.path.exists(os.path.join(refs, "vid_a.mp4")), str(os.listdir(j)))
-    code, out = sh(os.path.join(PIPE, "prepare.py"), j)
-    P = json.load(open(os.path.join(j, ".work", "plan.draft.json"))) if code == 0 else {"segments": [{}]}
-    s = P["segments"][0]
-    check("synced: draft maps the 24 fps clip by time", P.get("synced") and s.get("mode") == "retime"
-          and (s.get("source_in_frame"), s.get("source_out_frame")) == (0, 72), str(s) + out[-300:])
-    render_verify(j, P, "synced")             # an absolute job path: os.path.join(WORK, j) is j
+    J = {sorted(os.listdir(os.path.join(jobs, n)))[1]: os.path.join(jobs, n) for n in os.listdir(jobs)}     # clip name -> job
+    check("synced: one job per clip, references copied and kept in references/", sorted(J) == ["clip_00018.mp4", "clip_00027.mp4"]
+          and all(len(os.listdir(j)) == 3 for j in J.values()) and len(os.listdir(refs)) == 2, str({k: os.listdir(v) for k, v in J.items()}))
+    for clip, want, label in (("clip_00018.mp4", [("shot00", "retime", 0, 72)], "time"), ("clip_00027.mp4", [("shot00a", "retime", 0, 60), ("shot00b", "hold", 59, None)], "short")):
+        j = J.get(clip, d); code, out = sh(os.path.join(PIPE, "prepare.py"), j)
+        P = json.load(open(os.path.join(j, ".work", "plan.draft.json"))) if code == 0 else {"segments": []}
+        got = [(x["shot"], x.get("mode"), x.get("source_in_frame"), x.get("source_out_frame")) for x in P["segments"]]
+        check("synced: draft maps the 24 fps clip by time" if label == "time" else "synced: a clip ending early holds its last frame, timing kept",
+              P.get("synced") and got == want and P.get("split", {}).get("shot00", [75]) == [75], str(got) + str(P.get("split")) + out[-300:])
+        render_verify(j, P, label)             # an absolute job path: os.path.join(WORK, j) is j
 
 
 def case_run():

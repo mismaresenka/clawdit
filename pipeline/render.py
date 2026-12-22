@@ -184,8 +184,8 @@ def main(plan_path):
             if A["letterboxed"]: f.append("crop=%d:%d:%d:%d" % (cw, ch, cx, cy))
         elif mode == "hold":
             a = int(seg["source_in_frame"])
-            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + 1), one,
-                  "tpad=stop=%d:stop_mode=clone" % (n - 1)]
+            # timestamps set after tpad: its clones are spaced at the source's frame rate (a 24 fps clip's would last 25% too long)
+            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + 1), "tpad=stop=%d:stop_mode=clone" % (n - 1), one]
         elif mode == "retime":
             a, b = int(seg["source_in_frame"]), int(seg["source_out_frame"])
             f += ["trim=start_frame=%d:end_frame=%d" % (a, b), "setpts=N*%f/(%s*TB)" % (n / (b - a), fps)]
@@ -193,9 +193,10 @@ def main(plan_path):
             f += ["fps=%s" % fps, "tpad=stop=%d:stop_mode=clone" % 2, "trim=end_frame=%d" % n, "setpts=PTS-STARTPTS"]
         else:   # trim (+ pads)
             a = int(seg["source_in_frame"]); m = seg["take_frames"]
-            f += ["trim=start_frame=%d:end_frame=%d" % (a, a + m), one]
+            f.append("trim=start_frame=%d:end_frame=%d" % (a, a + m))
             if seg["pad_start"] or seg["pad_end"]:
                 f.append("tpad=start=%d:stop=%d:start_mode=clone:stop_mode=clone" % (seg["pad_start"], seg["pad_end"]))
+            f.append(one)
         fit = seg.get("fit", "fill" if mode != "reference" else "fit")
         if fit == "fill":
             r = seg.get("reframe", {}); z = float(r.get("zoom", 1.0))
