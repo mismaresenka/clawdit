@@ -131,6 +131,34 @@ def brief_texts(plan, A, sorted_from, notes):
         notes.append("captions: the brief mentions an emoji, which it gives only in words: add it from the crop, CHECK")
 
 
+def synced_draft(plan, A, raw, work, synced):
+    """Draft for a clip already cut to the reference's audio: every shot shows the clip at the same moment
+    (frames mapped by time, so a 24 fps clip in a 30 fps reel keeps its speed), except clips framed on black,
+    which are added clips and come from the reference."""
+    from motion import probe
+    p = probe(raw["path"]); rf, off, last = p["fps"], float(synced.get("offset_s", 0)), p["frames"]
+    at = lambda f: int(round((f / A["fps"] + off) * rf))      # reference frame -> clip frame at the same moment
+    later = []
+    for s in A["shots"]:
+        if s.get("picture", 1) < 0.6:
+            plan["segments"].append(dict(shot=s["id"], source="reference"))
+            plan["notes"].append("%s: AUTO reference - only %d%% of the frame is picture (framed on black), so it is an added clip" % (s["id"], 100 * s["picture"]))
+            continue
+        a, b = at(s["start_frame"]), at(s["end_frame"])
+        seg = dict(shot=s["id"], source=os.path.relpath(raw["path"], work), mode="trim" if abs(rf - A["fps"]) < 1e-3 else "retime", source_in_frame=a)
+        if seg["mode"] == "retime": seg["source_out_frame"] = b
+        if a < 0 or b > last:
+            seg["source_in_frame"], seg["mode"], seg["source_out_frame"] = max(0, a), "retime", min(b, last)
+            plan["notes"].append("%s: the clip has no frames for %s of this shot (clip frames %d-%d needed, it has 0-%d): stretched what there is, CHECK"
+                                 % (s["id"], "the start" if a < 0 else "the end", a, b, last - 1))
+        plan["segments"].append(seg)
+        plan["notes"].append("%s: AUTO synced - clip frames %d-%d at the reference's time (%.0f fps clip, audio offset %+.2fs)" % (s["id"], a, b, rf, off))
+        if s is not A["shots"][0]: later.append(s["id"])
+    if later:
+        plan["notes"].append("%s: the reference cuts to %s here. A meme or added clip the model doesn't perform comes from the reference: "
+                             "set its source to \"reference\", CHECK" % (", ".join(later), "a new shot" if len(later) == 1 else "new shots"))
+
+
 def frame_grid(path, out_png, tiles=28, height=220, cols=10):
     """Numbered frames spread over the whole video (every k-th frame), for matching gestures by eye."""
     n = int(round(info(path)["duration"] * 30)) or 1
@@ -172,7 +200,13 @@ def main(job):
     os.makedirs(os.path.join(work, "sheets"), exist_ok=True)
     files = [info(os.path.join(job, n)) for n in sorted(os.listdir(job))
              if os.path.splitext(n)[1].lower() in VIDEO_EXT and not any(re.search(p, n, re.I) for p in SKIP_NAME)]
-    ref, how = classify(files)
+    # what sort_inbox recorded (or, after clean.py, what the plan kept): the reference's name, a studio brief, a synced clip
+    sf, pj = os.path.join(work, "sorted_from_inbox.json"), os.path.join(work, "plan.json")
+    sorted_from = json.load(open(sf, encoding="utf-8")) if os.path.exists(sf) else {}
+    kept = json.load(open(pj, encoding="utf-8")) if os.path.exists(pj) else {}
+    synced = sorted_from.get("synced") and dict(sorted_from["synced"], reference=sorted_from.get("reference")) or kept.get("synced")
+    known = (synced or {}).get("reference") or sorted_from.get("reference")
+    ref, how = next(((f, "sorted from the inbox") for f in files if f["name"] == known), None) or classify(files)
     J = dict(job=job, files=files)
     if ref is None:
         J.update(status="needs_input", reason=how)
@@ -182,7 +216,7 @@ def main(job):
         sys.exit(2)
     raws = [f for f in files if f is not ref]
     raws.sort(key=lambda f: (f["created"] or "~", f["name"]))
-    warnings = ["%s has no camera tag - check it is a raw take" % f["name"] for f in raws if not f["camera"]]
+    warnings = [] if synced else ["%s has no camera tag - check it is a raw take" % f["name"] for f in raws if not f["camera"]]
     if not raws: warnings.append("no raw takes found")
     J.update(status="ok", reference=ref, reference_detected_by=how, raws=raws, warnings=warnings)
 
@@ -193,10 +227,7 @@ def main(job):
     if old.get("reference_stamp") == stamp and os.path.exists(os.path.join(work, "ref_analysis.json")):
         A = json.load(open(os.path.join(work, "ref_analysis.json"), encoding="utf-8"))
     else:
-        sf_, pj_ = os.path.join(work, "sorted_from_inbox.json"), os.path.join(work, "plan.json")
-        texts = json.load(open(sf_, encoding="utf-8")).get("captions") if os.path.exists(sf_) else \
-            json.load(open(pj_, encoding="utf-8")).get("studio", {}).get("captions") if os.path.exists(pj_) else None
-        A = analyze(ref["path"], work, texts or [])
+        A = analyze(ref["path"], work, sorted_from.get("captions") or kept.get("studio", {}).get("captions") or [])
     J["reference_stamp"] = stamp
     shot_sheet(A, os.path.join(work, "sheets", "ref_shots.png"))
     # numbered frame grids (reference + each take) are made in the background while takes are matched
@@ -206,8 +237,9 @@ def main(job):
         font_sheet(c, os.path.join(work, "captions", os.path.basename(c["crop"]).replace(".png", "_fonts.png")))
 
     # fill options for each shot (trim / hold / retime / pad / timeline trim), with reasons
-    cands = {s["id"]: align.run(work, s["id"], [r["path"] for r in raws]) if raws else dict(candidates=[], notes=[], strategy="no raw takes")
-             for s in A["shots"]}
+    # (a synced clip already plays to the reference's audio: no windows to search)
+    cands = {s["id"]: align.run(work, s["id"], [r["path"] for r in raws]) if raws and not synced else
+             dict(candidates=[], notes=[], strategy="synced clip: same time as the reference" if synced else "no raw takes") for s in A["shots"]}
 
     # draft plan: always renderable. Best option per shot; a shot no take can fill well is most likely
     # an insert, so it reuses the reference. Every automatic choice is written into "notes".
@@ -215,17 +247,18 @@ def main(job):
                 output=dict(width=1080, height=1920, crf=18, preset="veryfast"),
                 segments=[], captions=[dict(id=c["id"]) for c in A["captions"]], notes=[])
     # the studio brief (title, exact captions) also lives in the plan, which is all clean.py keeps
-    sf, pj = os.path.join(work, "sorted_from_inbox.json"), os.path.join(work, "plan.json")
-    studio = json.load(open(sf, encoding="utf-8")) if os.path.exists(sf) else \
-        json.load(open(pj, encoding="utf-8")).get("studio", {}) if os.path.exists(pj) else {}
+    studio = sorted_from or kept.get("studio", {})
     studio = {k: studio[k] for k in ("title", "captions", "brief") if k in studio}
     if studio: plan["studio"] = studio
     brief_texts(plan, A, studio, plan["notes"])
+    if synced:
+        plan["synced"] = synced
+        synced_draft(plan, A, raws[0], work, synced) if raws else sys.exit("synced job without its raw clip")
     used = {}                                  # raw take -> frame ranges already given to earlier shots
     cont = None                                # (raw take, next frame) when the last shot was a plain trim of it
     span = lambda c_: (c_["source_in_frame"], c_.get("source_out_frame", c_["source_in_frame"] + (1 if c_["mode"] == "hold" else
                        s["frames"] - c_.get("pad_end", 0) - c_.get("pad_start", 0) - c_.get("timeline_trim_start", 0))))
-    for s in A["shots"]:
+    for s in ([] if synced else A["shots"]):
         if s.get("kind_note"): plan["notes"].append("%s (%s): %s" % (s["id"], s["kind"], s["kind_note"]))
         if s.get("picture", 1) < 0.6:          # a clip framed on black (game UI, other videos): never a full-frame take
             plan["segments"].append(dict(shot=s["id"], source="reference")); cont = None

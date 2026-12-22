@@ -4,6 +4,9 @@ Recreates viral reference reels from the model's raw takes.
 
 - `inbox/`: references and raw takes from many jobs, mixed together, with whatever file names they
   came with.
+- `references/`: references the user supplies for synced clips (raw clips already cut to the
+  reference's audio, needing only captions and memes). `sort_inbox.py` pairs each inbox clip with one by
+  sound, one job per clip; the reference is copied, never moved out.
 - `jobs/<name>/`: one folder per video, created by `pipeline/sort_inbox.py --apply`. It shows only
   the reference and raw takes: every working file (plan, sheets, JSON, caption images) goes in its
   hidden `jobs/<name>/.work/`, which `pipeline/clean.py` empties down to `plan.json` once the job is

@@ -13,7 +13,8 @@ def probe(path):
         if "rotation" in sd: rot=int(sd["rotation"])
     w,h=s["width"],s["height"]
     if abs(rot)%180==90: w,h=h,w
-    return dict(width=w,height=h,fps=num/den,duration=float(j["format"]["duration"]),rotation=rot)
+    n=int(s.get("nb_frames") or 0) or int(round(float(j["format"]["duration"])*num/den))
+    return dict(width=w,height=h,fps=num/den,duration=float(j["format"]["duration"]),rotation=rot,frames=n)
 
 def frames(path, crop=None, width=160):
     """Yield grayscale frames, optionally cropped (x,y,w,h in display pixels)."""

@@ -15,6 +15,8 @@ Segment modes (a segment fills one reference shot):
 Any segment: "fade_out": {"frames": N, "color": [r, g, b]} (default white) - its last N frames ramp
 toward the colour (1/(N+1) ... N/(N+1)); the next segment carries the full colour, e.g. a white flash
 taken from the reference.
+Any caption: "paste_reference": [{"frame": F, "bbox": [x, y, w, h]}] - those pixels of reference frame F are
+drawn over the caption image at their own place (an emoji the system font can't draw; on a plate only).
 Plan-level "timeline": {"trim_start": N, "trim_end": M} drops N frames from the start / M from the
 end of the reference (video and audio together).
 Plan-level "split": {"shot02": [96]} cuts a reference shot at extra frames into shot02a, shot02b, ...
@@ -149,6 +151,14 @@ def main(plan_path):
         e = min(t1, c.get("end_frame", ref.get("end_frame"))) - t0
         if e <= s: continue
         png, pw, ph = render_caption(text, style, scale, os.path.join(cap_dir, "cap%02d.png" % j), font=font_spec(c.get("font")))
+        if c.get("paste_reference"):   # the reference's own pixels over the caption (an emoji the system font can't draw), on a plate
+            from PIL import Image
+            from analyze_ref import get_frame
+            im = Image.open(png).convert("RGBA"); ax, ay = anchor_box(style)[:2]
+            for p_ in c["paste_reference"]:
+                x, y, w, h = p_["bbox"]; patch = get_frame(A["reference"], p_["frame"])[y:y + h, x:x + w, ::-1].copy()
+                im.paste(Image.fromarray(patch).resize((round(w * scale), round(h * scale)), Image.LANCZOS), (round((x - ax) * scale), round((y - ay) * scale)))
+            im.save(png)
         if "center" in c:
             ccx, ccy = c["center"]
         else:   # keep the caption's place relative to the picture, below Instagram's header

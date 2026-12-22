@@ -65,6 +65,12 @@ next to the user's media or videos.
    `inbox/.groups.png`, and check that each raw take recreates its row's reference. Fix wrong
    rows in `inbox/.groups.json`. For rows marked "no usable download times", pair the files by eye.
    Then run `python pipeline/sort_inbox.py --apply` and do steps 1–8 for every new job.
+   **Synced clips** (clips in `inbox/` that already carry a reference's audio, references in `references/`):
+   sort_inbox pairs them by sound ("same audio as ..."), one job per clip. prepare drafts every shot from the
+   clip at the same moment (`retime` from a 24 fps clip is the frame-rate conversion, not slow motion), so
+   step 3 is only: which later shot is a meme or added clip she doesn't perform? Those get
+   `"source": "reference"` (the clip often has an AI remake of the meme; never keep it). Drop OCR "captions"
+   that are text inside the meme footage (signs, its own caption): it comes from the reference with them.
 1. Read `LEARNINGS.md`, which lists situations already solved.
 2. Run `python pipeline/prepare.py jobs/<name>`. It prints, per shot, the kind (video or still
    photo), a strategy, ranked candidates with reasons and sheets, and the captions. It also writes
@@ -142,7 +148,10 @@ Plan fields per segment: `shot`, `source` (a raw file relative to `.work/`, or `
 (smoother slow motion).
 Plan level: `timeline` `{trim_start, trim_end}` and `notes`.
 Per caption: `id`, `text`, `font` (a bundled name or a path), `center` `[x, y]`, and
-`start_frame`/`end_frame`. For a new caption, add `style` too.
+`start_frame`/`end_frame`. For a new caption, add `style` too. `paste_reference`
+`[{"frame": F, "bbox": [x, y, w, h]}]` draws the reference's own pixels over the caption (reference
+coordinates): use it for an emoji the system font can't draw (ZWJ sequences on Windows), on a plate only,
+with the line's text and glyph box starting after the emoji.
 
 ## Improving the pipeline
 Use this when a job needs something the plan can't express, or a check is wrong for a situation

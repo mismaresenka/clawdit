@@ -153,7 +153,11 @@ def main(plan_path):
         check("segment %s (%s)" % (seg["shot"], mode), best == 0 and errs[0][0] < 8,
               "best offset %+d (mean abs err %s at 0, %s at -1, %s at +1)%s" % (best, fmt(0), fmt(-1), fmt(1),
               "" if errs.get(0, (99,))[0] < 8 else " - output does not match the source frames"))
-        used = list(maps.values())[0](0); lo, hi, why = take_range(base, sp, A["fps"])
+        used = list(maps.values())[0](0)
+        if plan.get("synced"):    # made for the reference's audio (not filmed on a phone): there is no setup to cut
+            check("segment %s no setup frames" % seg["shot"], True, "uses clip frames %d-%d of a synced clip (no setup frames)" % (used.min(), used.max()))
+            continue
+        lo, hi, why = take_range(base, sp, A["fps"])
         check("segment %s no setup frames" % seg["shot"], lo <= used.min() and used.max() < hi,
               "uses take frames %d-%d, usable %d-%d%s" % (used.min(), used.max(), lo, hi - 1, " (%s)" % why if why else ""))
 

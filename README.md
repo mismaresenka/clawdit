@@ -27,8 +27,13 @@ hidden `.work/` folder, and once a job is delivered only its `plan.json` (a few 
 is kept there, so the job can still be redone or tweaked. The report lists every decision it
 made and how to change it.
 
+**Synced clips** (already cut to the reference's audio, only captions and memes missing): put the
+references in `references/` and the clips in `inbox/`. Each clip is paired with its reference by
+sound and becomes its own job; `references/` keeps its files.
+
 ## What it handles
-- **Pairing:** references and raw takes paired by download page and time, with a visual check.
+- **Pairing:** references and raw takes paired by download page and time, with a visual check;
+  synced clips paired with a file in `references/` by their audio.
 - **Shots:** each shot is matched to the stretch of the take that follows it.
 - **Still-photo shots:** the best single frame is held. It must be sharp, with eyes open, no
   blur, and the face in frame.

@@ -12,6 +12,11 @@ Raw takes are then grouped with a reference by the first signal that works:
      job. If several references arrived together, each raw goes to the nearest reference in time
      and the group is flagged "check".
 Nothing moves until --apply. Edit inbox/.groups.json first to correct a grouping.
+
+Synced clips (references/ next to inbox/, filled by the user): a raw clip already cut to a reference's
+audio is paired with it by matching the sound (same audio = same reel), before the rules above. Each
+such clip is a whole video of its own, so it gets its own job; the reference is copied into the job
+(references/ keeps it for its other clips). The job is marked "synced" with the audio offset.
 """
 import os, sys, re, json, shutil, argparse, subprocess, datetime
 import numpy as np, cv2
@@ -36,6 +41,49 @@ def download_page(path):
         urls = re.findall(r'"([^"]+)"', r.stdout)
         if len(urls) >= 2: return urls[-1]
     return None
+
+
+AUDIO_RATE, AUDIO_HOP = 8000, 80          # 10 ms loudness steps
+AUDIO_MATCH = 0.5                         # same audio scores 0.93-1.00, different reels 0.15 or less (12 real clips)
+
+
+def audio_onsets(path):
+    """Loudness changes of a file's audio every 10 ms, normalised (None without audio)."""
+    a = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(AUDIO_RATE), "-f", "f32le", "-"],
+                                     capture_output=True).stdout, np.float32)
+    n = len(a) // AUDIO_HOP
+    if n < 50: return None
+    e = np.log1p(100 * np.sqrt((a[:n * AUDIO_HOP].reshape(n, AUDIO_HOP) ** 2).mean(1)))
+    d = np.diff(e, prepend=e[0]); return (d - d.mean()) / (d.std() + 1e-9)
+
+
+def audio_match(ref, raw):
+    """(score, offset in seconds) of the best alignment of two onset curves: score ~1 for the same audio,
+    offset > 0 when the raw's audio starts that much later than the reference's."""
+    m = 1 << int(np.ceil(np.log2(len(ref) + len(raw))))
+    c = np.fft.irfft(np.fft.rfft(raw, m) * np.conj(np.fft.rfft(ref, m)), m)
+    c = np.concatenate([c[-(len(ref) - 1):], c[:len(raw)]]); k = int(np.argmax(c))
+    return float(c[k] / min(len(ref), len(raw))), (k - (len(ref) - 1)) * AUDIO_HOP / AUDIO_RATE
+
+
+def group_by_audio(files, refs_dir):
+    """Raw clips that carry a reference's own audio (from refs_dir): one job each. Returns (groups, rest)."""
+    names = sorted(n for n in os.listdir(refs_dir) if os.path.splitext(n)[1].lower() in VIDEO_EXT and not n.startswith((".", "_"))) \
+        if os.path.isdir(refs_dir) else []
+    refs = [(info(os.path.join(refs_dir, n)), audio_onsets(os.path.join(refs_dir, n))) for n in names]
+    refs = [(r, e) for r, e in refs if e is not None]
+    if not refs: return [], files
+    groups, rest = [], []
+    for f in files:
+        e = audio_onsets(f["path"]) if f["has_audio"] else None
+        scores = sorted(((*audio_match(re_, e), r) for r, re_ in refs), key=lambda x: -x[0]) if e is not None else []
+        if not scores or scores[0][0] < AUDIO_MATCH: rest.append(f); continue
+        (s, off, r), nxt = scores[0], (scores[1][0] if len(scores) > 1 else 0)
+        r = dict(r, mtime=f["mtime"], birth=f["birth"])          # the job is named after when the clip arrived
+        groups.append(dict(ref=r, raws=[f], confidence="high" if nxt < AUDIO_MATCH else "check: audio matches two references",
+                           why="same audio as %s (match %.2f, next best %.2f), offset %+.2fs" % (r["name"], s, nxt, off),
+                           synced=dict(offset_s=round(off, 3), match=round(s, 3)), reference_from=os.path.abspath(refs_dir)))
+    return groups, rest
 
 
 def label(f):
@@ -93,9 +141,11 @@ def quality(groups):
 
 
 def job_name(g, key, used):
-    t = datetime.datetime.fromtimestamp(g["ref"][key] if key else g["ref"]["mtime"])
+    t = datetime.datetime.fromtimestamp((g["ref"].get(key) if key else None) or g["ref"]["mtime"])
     m = re.search(r"[0-9a-f]{6,}", g["ref"]["name"], re.I)
-    base = "%s_%s" % (t.strftime("%Y-%m-%d_%H%M"), (m.group(0)[:6] if m else re.sub(r"\W", "", g["ref"]["name"])[:6]).lower())
+    tag = re.sub(r"\W", "", os.path.splitext(g["ref"]["name"])[0])[:24] if g.get("synced") else \
+        (m.group(0)[:6] if m else re.sub(r"\W", "", g["ref"]["name"])[:6])     # synced: one job per clip, named after its reference
+    base = "%s_%s" % (t.strftime("%Y-%m-%d_%H%M"), tag.lower())
     name, i = base, 2
     while name in used: name, i = "%s-%d" % (base, i), i + 1
     used.add(name); return name
@@ -131,7 +181,7 @@ def preview(groups, out_png):
     cv2.imwrite(out_png, np.vstack([pad(x) for h, r in rows for x in (h, r, np.full((8, W, 3), 90, np.uint8))]))
 
 
-def propose(inbox, gap):
+def propose(inbox, gap, refs_dir):
     names = sorted(n for n in os.listdir(inbox) if os.path.splitext(n)[1].lower() in VIDEO_EXT and not n.startswith("_"))
     files = []
     for n in names:
@@ -140,10 +190,14 @@ def propose(inbox, gap):
         f.update(mtime=st.st_mtime, birth=getattr(st, "st_birthtime", None), page=download_page(p))
         files.append(f)
     if not files: print("inbox is empty"); return
+    synced, files = group_by_audio(files, refs_dir)
+    for g in synced: g["raws"][0].update(is_ref=False, labelled_by="audio of a file in %s" % os.path.basename(refs_dir))
     keys = ["birth", "mtime"] if all(f["birth"] for f in files) else ["mtime"]
-    by_page = group_by_page(files)
+    by_page = group_by_page(files) if files else None
     groups, rest = (by_page if by_page else ([], files))
-    method = "download page" if by_page else ""
+    method = "audio (%d synced clips)" % len(synced) if synced else ""
+    if by_page: method += (" + " if method else "") + "download page"
+    groups = synced + groups
     key = None
     if rest:
         key = max((quality(group_by_time(rest, k, gap)), -i, k) for i, k in enumerate(keys))[2]
@@ -155,9 +209,10 @@ def propose(inbox, gap):
     groups.sort(key=lambda g: (g["ref"] is None, g["job"] or ""))
     preview(groups, os.path.join(inbox, ".groups.png"))
     out = dict(method=method, gap_seconds=gap, groups=[dict(job=g["job"], reference=g["ref"]["name"] if g["ref"] else None,
-               raws=[w["name"] for w in g["raws"]], confidence=g["confidence"], why=g["why"]) for g in groups],
+               raws=[w["name"] for w in g["raws"]], confidence=g["confidence"], why=g["why"],
+               **{k: g[k] for k in ("synced", "reference_from") if k in g}) for g in groups],
                files={f["name"]: dict(role="reference" if f["is_ref"] else "raw", labelled_by=f["labelled_by"],
-                                      duration=f["duration"], camera=f["camera"], page=f["page"]) for f in files})
+                                      duration=f["duration"], camera=f["camera"], page=f["page"]) for f in files + [w for g in synced for w in g["raws"]]})
     json.dump(out, open(os.path.join(inbox, ".groups.json"), "w"), indent=2)
     print("grouped by %s\n" % method)
     for g in out["groups"]:
@@ -174,7 +229,10 @@ def apply(inbox, jobs):
     for g in G["groups"]:
         if not g["job"] or not g["reference"]: continue
         d = os.path.join(jobs, g["job"]); os.makedirs(os.path.join(d, ".work"), exist_ok=True)
-        for n in [g["reference"]] + g["raws"]:
+        src = os.path.join(g.get("reference_from", inbox), g["reference"])
+        if os.path.exists(src):            # a reference from references/ stays there for its other clips
+            (shutil.copy2 if "reference_from" in g else shutil.move)(src, os.path.join(d, g["reference"]))
+        for n in g["raws"]:
             src = os.path.join(inbox, n)
             if os.path.exists(src): shutil.move(src, os.path.join(d, n))
         json.dump(dict(g, method=G["method"], sorted_at=datetime.datetime.now().isoformat(timespec="seconds")),
@@ -194,6 +252,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--inbox", default="inbox"); ap.add_argument("--jobs", default="jobs")
     ap.add_argument("--gap", type=float, default=90, help="seconds between downloads that still count as one job")
+    ap.add_argument("--refs", help="folder of references for synced clips (default: references/ next to the inbox)")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args()
-    apply(a.inbox, a.jobs) if a.apply else propose(a.inbox, a.gap)
+    refs = a.refs or os.path.join(os.path.dirname(os.path.abspath(a.inbox)), "references")
+    apply(a.inbox, a.jobs) if a.apply else propose(a.inbox, a.gap, refs)

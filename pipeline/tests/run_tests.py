@@ -353,6 +353,36 @@ def case_inbox():
     check("inbox: files grouped into the right jobs", ok, "" if ok else out[-300:])
 
 
+def case_synced():
+    """A 24 fps clip already cut to a reference's audio (references/ folder, user-supplied): paired by sound,
+    one job per clip with the reference copied, every shot drafted from the clip at the same moment."""
+    d = os.path.join(WORK, "case_synced"); shutil.rmtree(d, ignore_errors=True)
+    inbox, refs, jobs = (os.path.join(d, n) for n in ("inbox", "references", "jobs"))
+    for p in (inbox, refs, jobs): os.makedirs(p)
+    ff = lambda *a: subprocess.run(["ffmpeg", "-v", "error", "-y", *a], check=True)
+    beeps = lambda rate: "aevalsrc='0.5*sin(660*2*PI*t)*gt(sin(2*PI*t*%s),0.4)':s=44100:d=3" % rate
+    for name, rate in (("vid_a.mp4", 1.7), ("vid_b.mp4", 2.9)):        # two references, different sound
+        ff("-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=3", "-f", "lavfi", "-i", beeps(rate), "-shortest",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", os.path.join(refs, name))
+    ff("-f", "lavfi", "-i", "testsrc=s=288x500:r=24:d=3.5", "-i", os.path.join(refs, "vid_a.mp4"), "-map", "0:v", "-map", "1:a",
+       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", os.path.join(inbox, "clip_00018.mp4"))
+    code, out = sh(os.path.join(PIPE, "sort_inbox.py"), "--inbox", inbox, "--jobs", jobs)
+    G = json.load(open(os.path.join(inbox, ".groups.json"))) if code == 0 else {"groups": []}
+    g = G["groups"][0] if len(G["groups"]) == 1 else {}
+    check("synced: clip paired with its reference by audio", g.get("reference") == "vid_a.mp4" and g.get("confidence") == "high"
+          and abs(g.get("synced", {}).get("offset_s", 9)) < 0.02, str(G["groups"]) + out[-300:])
+    sh(os.path.join(PIPE, "sort_inbox.py"), "--apply", "--inbox", inbox, "--jobs", jobs)
+    j = os.path.join(jobs, os.listdir(jobs)[0]) if len(os.listdir(jobs)) == 1 else d
+    check("synced: reference copied into the job, kept in references/", sorted(os.listdir(j)) == [".work", "clip_00018.mp4", "vid_a.mp4"]
+          and os.path.exists(os.path.join(refs, "vid_a.mp4")), str(os.listdir(j)))
+    code, out = sh(os.path.join(PIPE, "prepare.py"), j)
+    P = json.load(open(os.path.join(j, ".work", "plan.draft.json"))) if code == 0 else {"segments": [{}]}
+    s = P["segments"][0]
+    check("synced: draft maps the 24 fps clip by time", P.get("synced") and s.get("mode") == "retime"
+          and (s.get("source_in_frame"), s.get("source_out_frame")) == (0, 72), str(s) + out[-300:])
+    render_verify(j, P, "synced")             # an absolute job path: os.path.join(WORK, j) is j
+
+
 def case_run():
     d = os.path.join(WORK, "case_run"); shutil.rmtree(d, ignore_errors=True)
     inbox, jobs = os.path.join(d, "inbox"), os.path.join(d, "jobs"); os.makedirs(inbox); os.makedirs(jobs)
@@ -385,7 +415,7 @@ def main():
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     shutil.rmtree(OUTPUT, ignore_errors=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("blur", case_blur), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("run", case_run)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("samepal", case_samepal), ("stack", case_stack), ("blur", case_blur), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("synced", case_synced), ("run", case_run)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

@@ -40,7 +40,16 @@ add new gaps, delete closed ones. A gap seen in two or more jobs is next in line
 - **Font auto-match picks too heavy a weight** (2 of 3 jobs): Open Sans Bold for a medium sans.
   Workaround: compare candidates side by side and set `font` with `axes` (variable weight). Fix idea:
   match weight by stroke width as a second step.
-- **Emoji sequences join only with Apple's emoji font**: on Windows/Linux, 🤦‍♀️ still draws as 🤦 + a gap.
+- **Emoji sequences join only with Apple's emoji font**: on Windows/Linux, 🤦‍♀️ still draws as 🤦 + a gap, and
+  👨🏻‍💼 as three glyphs. On a plated caption, paste the reference's own emoji instead (`paste_reference`,
+  job baley_ref_12): exact on any OS. Fix idea if it repeats: find the emoji's box from the caption layout
+  automatically. Over video (no plate) it would carry the reference's background.
+- **Synced clips: which shot is a meme is decided by eye** (1 of 9 references so far, baley_ref_12). The draft
+  takes every shot from the clip and flags later shots. Tested: OpenCV's SFace face model (38 MB, not in the repo)
+  tells the creator from the meme person clearly (same person 0.43-0.97 cosine across hoodie/angles, other
+  person 0.03-0.11); add it if memes keep coming.
+- **Two caption boxes that touch** (Instagram's per-line white boxes) are joined with a smooth inner curve in
+  the reference; ours meet with square inner corners. Barely visible.
 - **A fade can't start before its segment** (the reference's fade began in the previous shot; ours starts
   at the split). Close enough so far (0.1-0.2 s). fade_in now exists, and fades through white and to/from
   black are detected and drafted automatically.
@@ -337,3 +346,25 @@ shot, retime it slower (user: even if very slow); here x1.049. verify's no-setup
   only from `output.path`, which plans named from their captions don't set (verify and clean already
   used render's `output_path`). Now push uses `output_path` too; after clean.py the path is pinned in
   plan.json. Two-clip requests archived their extra file as expected. *(studio.job_upload)*
+
+## Synced clips (2026-12-22, new kind of job; pipeline change)
+The user now also supplies AI-made clips (`ErosMaxH3_..._000NN_.mp4`, 1152×2000, 24 fps) that already recreate a
+whole reference to its own audio: only the captions and the real meme are missing. References come in a new
+`references/` folder (any file names, e.g. `bailey_ref_13.mp4`); several clips can share one reference.
+- **Pairing by sound**: the audio's loudness changes every 10 ms, cross-correlated. All 12 clips matched their
+  reference at 0.93-1.00 (offset +0.00 s), every other pair at 0.15 or less; threshold 0.5. Each clip is its own
+  job (it is a complete video), named `<date>_<reference name>`, `-2` for a second clip; the reference is copied
+  so `references/` keeps it. prepare now takes the reference from what sort_inbox recorded (these names don't
+  start with `ref_` and both files have audio and no camera tag, so `classify` couldn't tell).
+  *(sort_inbox.group_by_audio, prepare)*
+- **24 fps clip in a 30 fps reel**: frames map one to one in render, which would play the clip 25% slow and out of
+  sync. The synced draft maps by time instead: `retime` of clip frames `round(t × 24)` per shot (×1.25, a
+  frame-rate conversion, not slow motion). No take windows are searched and verify skips the setup-frames check
+  (nobody walks to a phone in a generated clip). *(prepare.synced_draft, verify, test case_synced)*
+- **The clip's own cut comes later than the reference's** (3.65 s vs 3.20 s in both baley_ref_12 clips): cutting at
+  the reference's time keeps the AI remake of the meme out; the meme comes from the reference (its "Me" burned in).
+- **OCR read the restaurant's wall signs in the meme as captions** (6 entries): dropped, the meme brings them.
+- **Hook caption on Instagram's white per-line boxes, read as two pieces** (one "plain outlined", one "boxed"):
+  rebuilt as one 2-line caption with boxes measured on a reference frame, Roboto Medium. Its emoji 👨🏻‍💼 is a ZWJ
+  sequence (three glyphs on Windows): pasted from the reference frame instead (`paste_reference`), with line 1's
+  text and glyph box starting at the colon so nothing pokes out.
