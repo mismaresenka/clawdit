@@ -12,3 +12,4 @@ __pycache__/
 *.pyc
 .venv/
 pipeline/models/face_recognition_sface_*
+pipeline/models/ppocrv6_rec.*

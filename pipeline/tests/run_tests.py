@@ -254,6 +254,40 @@ def case_colour():
     check("colour: white text with a thin dark outline over light footage is white; black text stays black", got == ["white", "black", "white"], str(got))
 
 
+def case_ocr():
+    sys.path.insert(0, PIPE); import textfind as tf, caption, numpy as np, cv2
+    from PIL import Image, ImageDraw, ImageFont
+    rng = np.random.default_rng(3)
+    def drawn(text, font, fill, stroke, bg):
+        f = ImageFont.truetype(caption.font_path(next(x for x in caption.FONTS if x["name"] == font)), 40)
+        im = Image.fromarray(bg); ImageDraw.Draw(im).text((14, 10), text, font=f, fill=fill, stroke_width=stroke, stroke_fill=(0, 0, 0))
+        return np.array(im)[:, :, ::-1].copy()
+    busy = rng.integers(0, 255, (64, 720, 3), dtype=np.uint8); busy[:, 300:420] = (200, 40, 40)
+    # PP alone reads this one 'formy' (it drops spaces even on clean bold text): the space comes from Tesseract's reading
+    got = [tf.reread([drawn("me getting ready for my first", "Inter Bold", (255, 255, 255), 3, busy)], "melgetting ready for my frst"),
+           tf.pp_read(drawn("eating isn't going to make", "Fraunces Bold", (240, 225, 190), 0, np.full((64, 720, 3), (170, 30, 35), np.uint8)))[0]]
+    check("ocr: outlined white over noise (with Tesseract's spaces) and cream serif over red are read exactly (Tesseract: 'melgetting', gibberish)",
+          got == ["me getting ready for my first", "eating isn't going to make"], str(got))
+    real = tf.pp_read
+    try:
+        pick = lambda pp, tess: (setattr(tf, "pp_read", lambda c: pp), tf.reread([None], tess))[1]
+        got = [pick(('him:"what book?"', 0.99), "him: “what book?”"), pick(("me:abook", 0.9998), "me: a book x"),
+               pick(("Let me show you a real sleeper build.", 0.99), "Let me show you areal sleeper build."),
+               pick(("dih in a long time", 0.99), "dih in along time"), pick(("ooIne", 0.6), "ooIne"),
+               pick(("that's \"fine\"", 0.99), "thats fine x")]
+    finally: tf.pp_read = real
+    check("ocr: same letters keep Tesseract's quotes and spaces, PP's missing spaces come from Tesseract, more spaces wins, "
+          "an unsure PP read is ignored, PP's straight quotes become curly",
+          got == ["him: “what book?”", "me: a book", "Let me show you a real sleeper build.", "dih in a long time", "ooIne", "that’s “fine”"], str(got))
+    ref = next((p for p in (os.path.join(PIPE, "..", "references", x, "bailey_ref_16.mp4") for x in ("", "done")) if os.path.exists(p)), None)
+    if ref:   # a line Tesseract voted 'melgetting formy first' in job bailey_ref_16
+        cap = cv2.VideoCapture(ref); crops = []
+        for fi in (30, 69, 138):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, fi); ok, f = cap.read(); crops.append(f[880:926, 145:575])
+        got = tf.reread(crops, "melgetting formy first")
+        check("ocr: a real caption line Tesseract misread is re-read right (bailey_ref_16)", got == "me getting ready for my first", got)
+
+
 def case_band():
     sys.path.insert(0, PIPE); import analyze_ref
     out = os.path.join(WORK, "band"); shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
@@ -488,7 +522,7 @@ def main():
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
     shutil.rmtree(OUTPUT, ignore_errors=True)
     t = time.time()
-    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("colour", case_colour), ("samepal", case_samepal), ("stack", case_stack), ("blur", case_blur), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("synced", case_synced), ("run", case_run)]:
+    for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("colour", case_colour), ("ocr", case_ocr), ("samepal", case_samepal), ("stack", case_stack), ("blur", case_blur), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("synced", case_synced), ("run", case_run)]:
         if not want or any(w in name for w in want): fn()
     bad = [r for r in results if not r[1]]
     print("\n%d/%d passed in %.0fs" % (len(results) - len(bad), len(results), time.time() - t))

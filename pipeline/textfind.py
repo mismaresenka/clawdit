@@ -4,8 +4,10 @@ Two kinds of proposals, each read with Tesseract:
   - edge-based: text on a solid plate (or any high-contrast line)
   - colour-based: plain white or black text drawn straight over busy footage, read from a clean
     text mask (the edge method fails there because the letters merge with the background)
+Tesseract finds where and when text is; reread() then reads each final caption line again with
+PP-OCRv6 (a learned line reader, far better on stylised and outlined captions).
 """
-import os, re, shutil
+import difflib, hashlib, math, os, re, shutil, urllib.request
 import cv2, numpy as np, pytesseract
 
 # One thread per Tesseract call: frames are read in parallel instead (analyze_ref), and Tesseract's own
@@ -21,6 +23,99 @@ if not shutil.which("tesseract"):
     for _p in _TESS:
         if _p and os.path.exists(_p):
             pytesseract.pytesseract.tesseract_cmd = _p; break
+
+
+# PP-OCRv6 medium line recogniser (PaddlePaddle, Apache-2.0), run by OpenCV DNN. Learned from PixText's English
+# AutoDetect workflow (ATH-MaaS/PixText comfyui/ocr.py), same pinned files and preprocessing.
+PP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+PP_URL = "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/50c7eacafc52fa7bcf4194e8cd08e46f8558504b/"
+PP_FILES = {"ppocrv6_rec.onnx": ("inference.onnx", "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba"),
+            "ppocrv6_rec.yml": ("inference.yml", "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129")}
+_pp = None
+
+
+def _pp_chars(path):
+    """The model's character list from its inference.yml (plain '- x' entries; quoted ones use YAML's '' escape)."""
+    out, on = [], False
+    for line in open(path, encoding="utf-8"):
+        line = line.rstrip("\n")
+        if line == "  character_dict:": on = True; continue
+        if on:
+            if not line.startswith("  - "): break
+            v = line[4:]
+            out.append(v[1:-1].replace("''", "'") if len(v) >= 2 and v[0] == v[-1] == "'" else v)
+    return out
+
+
+def pp_model():
+    """(net, vocabulary); downloads the two files once (77 MB) and checks their SHA-256."""
+    global _pp
+    if _pp is None:
+        for name, (src, sha) in PP_FILES.items():
+            p = os.path.join(PP_DIR, name)
+            if os.path.exists(p): continue
+            print("downloading the PP-OCRv6 reader once: %s" % name)
+            urllib.request.urlretrieve(PP_URL + src + "?download=true", p + ".part")
+            if hashlib.sha256(open(p + ".part", "rb").read()).hexdigest() != sha:
+                os.remove(p + ".part"); raise RuntimeError("PP-OCRv6 %s failed its checksum" % name)
+            os.replace(p + ".part", p)
+        _pp = (cv2.dnn.readNetFromONNX(os.path.join(PP_DIR, "ppocrv6_rec.onnx")),
+               ["blank"] + _pp_chars(os.path.join(PP_DIR, "ppocrv6_rec.yml")) + [" "])
+    return _pp
+
+
+def pp_read(bgr):
+    """One text line (colour crop, BGR) -> (text, confidence 0..1): height 48, CTC decoding as PaddleOCR does."""
+    net, vocab = pp_model()
+    h, w = bgr.shape[:2]
+    vw = min(3200, max(1, math.ceil(48 * w / h))); W = max(320, vw)
+    x = np.zeros((1, 3, 48, W), np.float32)
+    x[0, :, :, :vw] = ((cv2.resize(bgr, (vw, 48)).astype(np.float32) / 255 - 0.5) / 0.5).transpose(2, 0, 1)
+    net.setInput(x); p = net.forward()[0]
+    if p.shape[-1] != len(vocab): raise ValueError("PP-OCRv6 output and dictionary differ")
+    p = p[:min(len(p), math.ceil(len(p) * vw / W))]       # the steps over the padding carry nothing
+    out, conf, prev = [], [], -1
+    for i, s in zip(p.argmax(-1), p.max(-1)):
+        i = int(i)
+        if i and i != prev: out.append(vocab[i]); conf.append(float(s))
+        prev = i
+    return "".join(out), (float(np.mean(conf)) if conf else 0.0)
+
+
+_Q = str.maketrans("“”„‘’", "\"\"\"''")
+
+
+def respace(pp, ts):
+    """PP's text with a space added wherever Tesseract has one between the same two characters: PP drops
+    spaces in tight caption fonts ('me:abook', 'him:"what'), Tesseract keeps them."""
+    m = {}
+    for a, b, n in difflib.SequenceMatcher(None, pp.translate(_Q), ts.translate(_Q), autojunk=False).get_matching_blocks():
+        for k in range(n): m[a + k] = b + k
+    out = []
+    for i, ch in enumerate(pp):
+        out.append(ch)
+        if i + 1 < len(pp) and " " not in pp[i:i + 2] and m.get(i + 1, -9) == m.get(i, -99) + 2 and ts[m[i] + 1] == " ": out.append(" ")
+    return "".join(out)
+
+
+def smart(t):
+    """Typed quotes as a phone writes them: PP reads curly quotes as straight ones."""
+    t = re.sub(r'(^|[\s(\[])"', "\\1“", t).replace('"', "”")
+    t = re.sub(r"(\w)'(\w)", "\\1’\\2", t); t = re.sub(r"(^|[\s(\[])'", "\\1‘", t)
+    return t.replace("'", "’")
+
+
+def reread(crops, tess):
+    """A caption line's text from PP-OCRv6 reads of its crops (a few frames), or Tesseract's `tess` when PP is
+    unsure or reads the same letters with no more spaces (Tesseract keeps curly quotes and spacing then)."""
+    letters = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+    votes = {}
+    for t, c in map(pp_read, crops):
+        if c >= 0.9 and sum(ch.isalpha() for ch in t) >= 2: votes.setdefault(letters(t), []).append((c, t))
+    if not votes: return tess
+    t = respace(max(max(votes.values(), key=lambda v: (len(v), max(v))))[1], tess)
+    # OCR drops spaces far more often than it invents them: with the same letters, more spaces wins
+    return smart(t) if letters(t) != letters(tess) or t.count(" ") > tess.count(" ") else tess
 
 
 def clean(t):

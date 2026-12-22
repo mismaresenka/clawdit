@@ -10,10 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from motion import probe, motion_curve
-from textfind import find_text
+from textfind import find_text, reread
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 16     # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 17     # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 CUT_SOFT_HIST = 0.15      # a cut between shots with the same colours: some colour change ...
@@ -257,6 +257,10 @@ def line_from_event(path, e, frame, nframes, bounds, W):
     t += 1
     s = min(bounds, key=lambda b_: abs(b_ - s)) if min(abs(b_ - s) for b_ in bounds) <= SNAP_FRAMES else s
     t = min(bounds, key=lambda b_: abs(b_ - t)) if min(abs(b_ - t) for b_ in bounds) <= SNAP_FRAMES else t
+    # the words: PP-OCRv6 re-reads the line box on up to 3 of its frames (Tesseract's vote stays in readings)
+    pp_pad = max(4, h // 6); FH, FW = ref_frame.shape[:2]
+    text = reread([frame(hits[j]["frame"])[max(0, y - pp_pad):min(FH, y + h + pp_pad), max(0, x - pp_pad):min(FW, x + w + pp_pad)]
+                   for j in np.linspace(0, len(hits) - 1, min(3, len(hits))).astype(int)], text)
     return dict(text=text, conf=round(float(best["conf"]), 1), readings=sorted(set(h_["text"] for h_ in hits))[:5],
                 start=int(s), end=int(t), style=st, gmask=gmask, colour=colour, frame=best["frame"])
 

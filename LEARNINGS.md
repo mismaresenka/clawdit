@@ -396,7 +396,8 @@ whole reference to its own audio: only the captions and the real meme are missin
   a cut letter): centred, unboxed lines now share the median centre when they are within 6% of the widest line
   (a bigger offset is a deliberate stagger). *(caption.centred; test case_colour)*
 - **OCR text errors keep coming in every job** (`askingISanta`, `melgetting formy`, a phantom "do you" second
-  reading, split box captions). Reading the crops stays with the agent; 7 of 10 jobs needed a text fix.
+  reading, split box captions). Reading the crops stays with the agent; 7 of 10 jobs needed a text fix. Misreadings
+  are now mostly fixed by the PP-OCRv6 re-read (section "Caption reader" below); missed and split lines are not.
 - **ref_14 header: typed out, arc-warped, 3D shadows, ornament stickers** -> lifted from the reference (user approved):
   plan-level `lift_reference` [{frames, bbox}] cuts the text out of each reference frame and overlays it at the same
   place. Mask: light letter cores (V>225, S<70, no specks) + dark outline / coloured shadow within 7 px of them +
@@ -456,3 +457,37 @@ whole reference to its own audio: only the captions and the real meme are missin
   a take's usable frames by eye (verify names it; an OVERRIDE). Measure more takes before changing the rule.
 - **Caption on a soft dark glow** (sleeper build): the analysis found no outline/shadow. Shadow now takes `blur`
   (offset 0, blur 4 = a halo). *(caption.render)*
+
+## Caption reader: PP-OCRv6 (2026-12-22, from the user's ComfyUI workflow; pipeline change)
+The user's tested ComfyUI workflow (PixText English AutoDetect, `ATH-MaaS/PixText` `comfyui/ocr.py`) finds words
+with CRAFT (EasyOCR's detector, needs torch) and reads them with PP-OCRv6 medium (ONNX). Its image generator
+(PixText-MeanFlow) rewrites text in pictures and isn't relevant. Adopted only the reader:
+- **How:** OpenCV DNN runs the ONNX file, so there's no new dependency. 77 MB, downloaded once into `pipeline/models/`,
+  pinned to PixText's revision and SHA-256. Apache-2.0. Preprocessing is ported exactly: BGR, height 48, width
+  capped at 3200 and padded to 320, (x/255-0.5)/0.5, CTC with repeats collapsed before blanks. Its dictionary is
+  read without PyYAML (a 10-line parser, identical on all 18,708 entries).
+- **Where:** Tesseract still finds where and when text is. `analyze_ref.line_from_event` re-reads each final caption
+  line on up to 3 of its frames from the colour crop, not a mask *(textfind.reread)*.
+- **Benchmark** (15 references, delivered text as truth, same boxes for both readers):
+  - Line reads exact: Tesseract 84/114, PP 102/114. The ref_14 lyrics tie at 45/45.
+  - Captions with the right words end to end: 17/27 → 23/27.
+  - Analysis time unchanged: 453 s → 452 s for all 15 (PP ~130 ms per line on 12 cores).
+  - Fixed: askingISanta / hakeeps™, melgetting formy / da itelin, what. want, dih in along, areal, me: a book x.
+- **PP's weaknesses and the rules for them:**
+  - It drops spaces, even on clean bold sans: "formy" at 0.98, "me:abook", "him:"what". So `respace` adds
+    Tesseract's space wherever the two readings line up character for character, with quote shapes treated as equal.
+    On 115 line reads it added 4 right spaces and no wrong one.
+  - It reads curly quotes as straight. So with the same letters and no more spaces, Tesseract's text is kept. When
+    PP's text wins it gets phone-style curly quotes *(textfind.smart)*.
+  - PP reads under 0.9 confidence are ignored.
+  - It reads what is on screen: cc2e84's reference really says "istead" (the brief says "instead").
+- **Still open (detection, not reading):**
+  - 698d09's cream serif over the red hoodie: Tesseract's confidence gate keeps only "going", so there's no box to
+    re-read.
+  - d191ed's first line and ref_12's second line are not found.
+  - cc2e84's 4th line is missing.
+
+  If these recur, the next step is a learned detector or PP as a second gate on proposals. CRAFT needs torch; a
+  torch-free PP-OCR det ONNX hasn't been checked. Reading every proposal with PP would cost ~130 ms each against
+  ~95 ms per Tesseract call.
+
