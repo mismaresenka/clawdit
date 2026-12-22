@@ -10,11 +10,12 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from motion import probe, motion_curve
-from textfind import find_text, reread
+from textfind import det_hits, find_text, reread
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 17     # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 18     # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
+DET_EVERY = 15            # PP-OCRv6's text detector every 15th frame (twice a second): lines Tesseract never read
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
 CUT_SOFT_HIST = 0.15      # a cut between shots with the same colours: some colour change ...
 CUT_SOFT_DIFF = 20        # ... and the whole picture changes at once (mean grey-level difference, 160 px)
@@ -135,6 +136,12 @@ def line_from_event(path, e, frame, nframes, bounds, W):
     votes = {}
     for h in pool: votes.setdefault(h["text"], []).append(h["conf"])
     text = max(votes, key=lambda t: (len(votes[t]), max(votes[t])))
+    # a confident reading can be a fragment of the line ('his jacket' of 'he gave me his jacket'): a fuller reading
+    # that contains it, seen at least 3 times, is the line
+    seen = {}
+    for h in hits: seen.setdefault(h["text"], []).append(h)
+    fuller = [t for t, hs in seen.items() if len(hs) >= 3 and len(norm(t)) >= 1.3 * len(norm(text)) and covered(norm(text), norm(t)) >= 0.8]
+    if fuller: text = max(fuller, key=lambda t: len(seen[t])); pool = seen[text]
     best = max((h for h in pool if h["text"] == text), key=lambda h: h["conf"])
     x, y, w, h = best["bbox"]
     plate_hits = [h_ for h_ in hits if h_["plate"]]
@@ -195,6 +202,8 @@ def line_from_event(path, e, frame, nframes, bounds, W):
     crops = [frame(fi)[ry:ry + rh, rx:rx + rw] for fi in picks]
     stable = np.logical_and.reduce([colour_mask(c, colour) for c in crops])
     rep = colour_mask(ref_frame[ry:ry + rh, rx:rx + rw], colour)
+    if all(h_["reader"] == "pp" for h_ in hits) and not stable.sum() > 0.4 * rep.sum():
+        return None     # only the detector saw it and its letters move with the picture: a sign or clothing, not an overlay
     glyph = stable if stable.sum() > 0.4 * rep.sum() else rep
     if st["plate"]:
         inner = np.zeros_like(glyph); m_ = max(2, int(st["corner_radius"] * 0.6))
@@ -210,6 +219,7 @@ def line_from_event(path, e, frame, nframes, bounds, W):
     gx0, gy0, gx1, gy1 = xs.min(), ys.min(), xs.max(), ys.max()
     gmask = keep[gy0:gy1 + 1, gx0:gx1 + 1]
     st["glyph_bbox"] = [int(rx + gx0), int(ry + gy0), int(gx1 - gx0 + 1), int(gy1 - gy0 + 1)]
+    if all(h_["reader"] == "pp" for h_ in hits) and st["glyph_bbox"][3] < 16: return None   # small print in the picture
     st["cap_height"] = int(round((gy1 - gy0 + 1) * 0.72))
 
     # outline / shadow around plain text: an opposite-coloured band that stays put across frames
@@ -248,10 +258,11 @@ def line_from_event(path, e, frame, nframes, bounds, W):
         cm = colour_mask(f[gya:gya + gha, gxa:gxa + gwa], colour)
         return cm[gmask].mean() > 0.8 and (st["plate"] or cm[ring].mean() < 0.6)
     s, t = hits[0]["frame"], hits[-1]["frame"]
-    for _ in range(SAMPLE_EVERY * 2):
+    # a line first or last seen by the detector may have been on screen up to DET_EVERY frames longer
+    for _ in range(2 * (DET_EVERY if hits[0]["reader"] == "pp" else SAMPLE_EVERY)):
         if present(s - 1): s -= 1
         else: break
-    for _ in range(SAMPLE_EVERY * 2):
+    for _ in range(2 * (DET_EVERY if hits[-1]["reader"] == "pp" else SAMPLE_EVERY)):
         if present(t + 1): t += 1
         else: break
     t += 1
@@ -263,6 +274,17 @@ def line_from_event(path, e, frame, nframes, bounds, W):
                    for j in np.linspace(0, len(hits) - 1, min(3, len(hits))).astype(int)], text)
     return dict(text=text, conf=round(float(best["conf"]), 1), readings=sorted(set(h_["text"] for h_ in hits))[:5],
                 start=int(s), end=int(t), style=st, gmask=gmask, colour=colour, frame=best["frame"])
+
+
+def drop_fragments(lines):
+    """A line inside a wider one at the same time that reads as a piece of it is that line read twice
+    ('going' inside 'eating isn't going to make': Tesseract read a fragment, the detector the whole line)."""
+    def piece(l, o):
+        (lx, ly, lw, lh), (ox, oy, ow, oh) = l["style"]["glyph_bbox"], o["style"]["glyph_bbox"]
+        inside = max(0, min(lx + lw, ox + ow) - max(lx, ox)) * max(0, min(ly + lh, oy + oh) - max(ly, oy)) / float(lw * lh or 1)
+        together = min(l["end"], o["end"]) - max(l["start"], o["start"]) > 0.5 * (l["end"] - l["start"])
+        return ow > 1.2 * lw and inside > 0.7 and together and covered(norm(l["text"]), norm(o["text"])) >= 0.6
+    return [l for l in lines if not any(o is not l and piece(l, o) for o in lines)]
 
 
 def covered(a, b):
@@ -293,7 +315,7 @@ def group_blocks(lines, W, texts=()):
             if (together and abs(last["start"] - l["start"]) <= 2 * GAP_FRAMES and abs(last["end"] - l["end"]) <= 2 * GAP_FRAMES
                     and last["style"]["plate"] == l["style"]["plate"]
                     and np.abs(np.array(last["style"]["text_color"]) - np.array(l["style"]["text_color"])).max() < 60
-                    and 0 <= gy - (ly + lh) < 0.9 * max(lh, gh) + 4
+                    and -0.15 * max(lh, gh) <= gy - (ly + lh) < 0.9 * max(lh, gh) + 4   # boxes of tall glyph masks can touch
                     and (min(lx + lw, gx + gw) > max(lx, gx) or abs((lx + lw / 2) - (gx + gw / 2)) < 0.15 * W)):
                 host = b; break
         if not host and part[id(l)] is not None:
@@ -376,7 +398,7 @@ def analyze(path, out_dir, texts=()):
     cx, cy, cw, ch = content
 
     # ---- one pass: cuts, frame differences, OCR samples (frames with text kept, JPEG-compressed)
-    prev_hist, prev_small, hdist, diffs, samples, kept, lum = None, None, [0.0], [], [], {}, []
+    prev_hist, prev_small, hdist, diffs, samples, kept, lum, det_jpgs = None, None, [0.0], [], [], {}, [], {}
     greys = {}                  # every 3rd frame, small grey: how far a shot drifts from its first frame
     workers = os.cpu_count() or 4; pool = ThreadPoolExecutor(workers); pending = deque()
     def collect():
@@ -398,12 +420,20 @@ def analyze(path, out_dir, texts=()):
         prev_hist, prev_small = hist, gs
         if n % 3 == 0: greys[n] = gs.astype(np.uint8)
         if n % SAMPLE_EVERY == 0:   # OCR runs on all cores; results are collected in frame order
-            pending.append((n, pool.submit(find_text, f), cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 95])[1]))
+            jpg = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
+            pending.append((n, pool.submit(find_text, f), jpg))
+            if n % DET_EVERY == 0: det_jpgs[n] = jpg
             while len(pending) > 3 * workers: collect()
         n += 1
     while pending: collect()
     pool.shutdown()
     nframes = n
+    # PP-OCRv6's detector on every DET_EVERY-th frame adds the lines no Tesseract hit covers there
+    hits_at = dict(samples)
+    for fi, jpg in det_jpgs.items():
+        new = det_hits(cv2.imdecode(jpg, cv2.IMREAD_COLOR), hits_at.get(fi, []))
+        if new: hits_at[fi] = hits_at.get(fi, []) + new; kept[fi] = jpg
+    samples = sorted(hits_at.items())
     # a cut is a jump that stands out from the frames around it (flashing or fast-changing footage
     # changes on every frame and is not a cut)
     cuts = find_cuts(hdist, diffs)
@@ -441,8 +471,9 @@ def analyze(path, out_dir, texts=()):
                   and difflib.SequenceMatcher(None, m["key"], e["key"]).ratio() > (0.85 if crosses(m["hits"][-1]["frame"], e["hits"][0]["frame"]) else 0.5)), None)
         if m: m["hits"] = sorted(m["hits"] + e["hits"], key=lambda h: h["frame"])
         else: merged.append(e)
-    events = [e for e in merged if len(e["hits"]) >= 2 or e["hits"][0]["conf"] >= 85]
-    lines = [l for l in (line_from_event(path, e, frame, nframes, bounds, p["width"]) for e in events) if l]
+    # one confident Tesseract read is enough; a detector line must be seen twice (a sign glimpsed once is no caption)
+    events = [e for e in merged if len(e["hits"]) >= 2 or (e["hits"][0]["conf"] >= 85 and e["hits"][0]["reader"] != "pp")]
+    lines = drop_fragments([l for l in (line_from_event(path, e, frame, nframes, bounds, p["width"]) for e in events) if l])
 
     # ---- lines -> caption blocks (multi-line captions), font matched over all lines of a block
     captions = []

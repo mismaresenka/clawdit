@@ -68,6 +68,6 @@ python pipeline/tests/run_tests.py               # regression suite (deletes its
 ```
 
 Fonts: SIL Open Font License (`pipeline/fonts/licenses/`). Face model: OpenCV YuNet, MIT
-(`pipeline/models/`). Caption reader: PP-OCRv6 medium (PaddlePaddle, Apache-2.0), downloaded into
-`pipeline/models/` on first use (77 MB, checksum-verified; run by OpenCV DNN, tested with opencv-python 5.1;
+(`pipeline/models/`). Caption reader and text detector: PP-OCRv6 medium rec + small det (PaddlePaddle,
+Apache-2.0), downloaded into `pipeline/models/` on first use (87 MB, checksum-verified; run by OpenCV DNN, tested with opencv-python 5.1;
 without it captions are read by Tesseract alone).

@@ -282,6 +282,21 @@ def case_ocr():
           "an unsure PP read is ignored, PP's straight quotes become curly, a non-Latin read is ignored, no reader falls back to Tesseract",
           got == ["him: “what book?”", "me: a book", "Let me show you a real sleeper build.", "dih in a long time", "ooIne", "that’s “fine”",
                   "my book", "my book"], str(got))
+    import analyze_ref
+    ln = lambda t, box, s, e: dict(text=t, start=s, end=e, style=dict(glyph_bbox=box))
+    whole, piece, below = ln("eating isn’t going to make", [110, 552, 498, 55], 0, 156), ln("going", [332, 563, 106, 34], 33, 70), ln("you happy..", [243, 610, 232, 40], 0, 156)
+    got = [l["text"] for l in analyze_ref.drop_fragments([piece, whole, below])]
+    check("ocr: a Tesseract fragment inside the detector's whole line is dropped, the next line stays (job 698d09)",
+          got == ["eating isn’t going to make", "you happy.."], str(got))
+    real_det, real_read = tf.pp_detect, tf.pp_read
+    try:
+        tf.pp_detect = lambda f: [[0, 40, 300, 40], [100, 200, 400, 40], [100, 300, 300, 40], [100, 400, 300, 10], [100, 500, 300, 40]]
+        reads = iter([("That’s our spirit", 0.99), ("中文 text", 0.99)])
+        tf.pp_read = lambda c: next(reads)
+        got = tf.det_hits(np.zeros((720, 720, 3), np.uint8), [dict(bbox=[110, 305, 260, 30]), dict(bbox=[300, 505, 60, 30])])
+    finally: tf.pp_detect, tf.pp_read = real_det, real_read
+    check("ocr: detector boxes at the frame's edge, already read by Tesseract or tiny are skipped; a non-Latin read is dropped",
+          [(h["text"], h["bbox"], h["reader"]) for h in got] == [("That’s our spirit", [100, 200, 400, 40], "pp")], str(got))
     ref = next((p for p in (os.path.join(PIPE, "..", "references", x, "bailey_ref_16.mp4") for x in ("", "done")) if os.path.exists(p)), None)
     if ref:   # a line Tesseract voted 'melgetting formy first' in job bailey_ref_16
         cap = cv2.VideoCapture(ref); crops = []

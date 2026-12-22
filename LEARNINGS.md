@@ -458,10 +458,11 @@ whole reference to its own audio: only the captions and the real meme are missin
 - **Caption on a soft dark glow** (sleeper build): the analysis found no outline/shadow. Shadow now takes `blur`
   (offset 0, blur 4 = a halo). *(caption.render)*
 
-## Caption reader: PP-OCRv6 (2026-12-22, from the user's ComfyUI workflow; pipeline change)
+## Caption reader and detector: PP-OCRv6 (2026-12-22/23, from the user's ComfyUI workflow; pipeline change)
 The user's tested ComfyUI workflow (PixText English AutoDetect, `ATH-MaaS/PixText` `comfyui/ocr.py`) finds words
 with CRAFT (EasyOCR's detector, needs torch) and reads them with PP-OCRv6 medium (ONNX). Its image generator
-(PixText-MeanFlow) rewrites text in pictures and isn't relevant. Adopted only the reader:
+(PixText-MeanFlow) rewrites text in pictures and isn't relevant. Adopted the reader, then (user asked) PP-OCRv6's own
+detector instead of CRAFT:
 - **How:** OpenCV DNN runs the ONNX file, so there's no new dependency. 77 MB, downloaded once into `pipeline/models/`,
   pinned to PixText's revision and SHA-256. Apache-2.0. Preprocessing is ported exactly: BGR, height 48, width
   capped at 3200 and padded to 320, (x/255-0.5)/0.5, CTC with repeats collapsed before blanks. Its dictionary is
@@ -485,17 +486,30 @@ with CRAFT (EasyOCR's detector, needs torch) and reads them with PP-OCRv6 medium
   - If the model can't be downloaded or loaded (offline, failed checksum, an OpenCV too old for the file), it warns
     once and the captions stay Tesseract's *(textfind.pp_model)*. The first run downloads it in about 12 s.
   - It reads what is on screen: cc2e84's reference really says "istead" (the brief says "instead").
-- **Still open (detection, not reading):**
-  - 698d09's cream serif over the red hoodie: Tesseract's confidence gate keeps only "going", so there's no box to
-    re-read.
-  - d191ed's first line and ref_12's second line are not found.
-  - cc2e84's 4th line is missing.
-
-  Trial: PaddlePaddle's `PP-OCRv6_medium_det_onnx` (Apache-2.0, 62 MB, revision 61323801) loads in OpenCV DNN
-  with no torch. DB post-processing: threshold 0.2, box score 0.45, unclip 1.4, ImageNet mean/std on the BGR image.
-  It boxed every missed line on those 4 frames (cream serif over red included) and no non-text, at 0.97 s per
-  720x1280 frame, or 0.25 s at half size (same boxes). Not integrated: run on every sampled frame it would add
-  tens of seconds per reel. The cheap way is sparse frames (about 2 per second) feeding its boxes to the existing
-  proposals. It finds all text, so wall signs and labels will come with it (filtered today only because Tesseract
-  misses most of them).
+- **Detector added (user asked, 2026-12-23):** PaddlePaddle's `PP-OCRv6_small_det_onnx` (Apache-2.0, 10 MB,
+  revision 28fe5895, SHA-256 pinned) runs every 15th frame (`DET_EVERY`, twice a second) at 640 px long side:
+  0.05 s a frame. It found the same lines as the medium model (62 MB) at full size, which takes 0.97 s.
+  DB post-processing uses the model's settings: probability 0.2, box score 0.45, unclip 1.4, ImageNet mean/std
+  on BGR.
+  - **What it adds:** a box no Tesseract line spans (60% of its width) is read by PP-OCR and added as a hit
+    (`reader="pp"`) *(textfind.det_hits)*.
+  - **Fixed:** 698d09's cream serif over the red hoodie (one 2-line caption now) and d191ed's first line.
+    Captions with the right words: 23/27 → 25/27. The two left are cc2e84 (the reference's own "istead") and
+    ref_12's hook (its two boxed lines come out as two captions, a grouping gap).
+  - **Rules it needed:**
+    - A line seen only by the detector must be seen twice, must keep its letters still across its frames (an
+      overlay does, signs in a panning shot and T-shirt print don't), and be at least 16 px tall.
+    - Boxes touching the frame's edge are skipped (cut-off signs: "VELCOM", "or peop").
+    - A line inside a wider one at the same time that reads as a piece of it is dropped
+      *(analyze_ref.drop_fragments)*.
+    - A line's text prefers a fuller reading that contains the voted one and is seen 3+ times. The detector's
+      sightings bridged cc2e84's line 2 into one event over the whole clip, and Tesseract's confident fragment
+      "his jacket" then won the vote over "he gave me his jacket".
+    - Lines whose glyph boxes touch by up to 15% of a line's height still stack into one block.
+  - **Still comes through** (text that really is on screen; the agent drops it, as the skill says):
+    - 5 more sign fragments in ref_12's restaurant meme (6 were there before);
+    - 0.6 s of 56a63d's T-shirt print ("noun) / weird h").
+  - **Time:** PP work is about 5 s per reel (ref_16 profile: detector 1.7 s, its reads 1.8 s, line re-reads 1.9 s).
+    Whole runs this night were noisy (the machine had 1 GB free; one background run was stopped for memory). Our
+    analysis peaks at 330 MB (266 MB without PP).
 

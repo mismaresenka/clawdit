@@ -25,13 +25,17 @@ if not shutil.which("tesseract"):
             pytesseract.pytesseract.tesseract_cmd = _p; break
 
 
-# PP-OCRv6 medium line recogniser (PaddlePaddle, Apache-2.0), run by OpenCV DNN. Learned from PixText's English
-# AutoDetect workflow (ATH-MaaS/PixText comfyui/ocr.py), same pinned files and preprocessing.
+# PP-OCRv6 small text detector and medium line recogniser (PaddlePaddle, Apache-2.0), run by OpenCV DNN. Learned from
+# PixText's English AutoDetect workflow (ATH-MaaS/PixText comfyui/ocr.py): same reader files and preprocessing.
 PP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
-PP_URL = "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/50c7eacafc52fa7bcf4194e8cd08e46f8558504b/"
-PP_FILES = {"ppocrv6_rec.onnx": ("inference.onnx", "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba"),
-            "ppocrv6_rec.yml": ("inference.yml", "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129")}
-_pp = None
+_HF = "https://huggingface.co/PaddlePaddle/%s/resolve/%s/%s?download=true"
+PP_FILES = {"ppocrv6_rec.onnx": (_HF % ("PP-OCRv6_medium_rec_onnx", "50c7eacafc52fa7bcf4194e8cd08e46f8558504b", "inference.onnx"),
+                                 "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba"),
+            "ppocrv6_rec.yml": (_HF % ("PP-OCRv6_medium_rec_onnx", "50c7eacafc52fa7bcf4194e8cd08e46f8558504b", "inference.yml"),
+                                "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129"),
+            "ppocrv6_small_det.onnx": (_HF % ("PP-OCRv6_small_det_onnx", "28fe5895c24fd108c19eb3e8479f4ab385fbfc62", "inference.onnx"),
+                                       "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e")}
+_models = {}
 
 
 def _pp_chars(path):
@@ -47,30 +51,59 @@ def _pp_chars(path):
     return out
 
 
-def _pp_fetch():
-    for name, (src, sha) in PP_FILES.items():
-        p = os.path.join(PP_DIR, name)
-        if os.path.exists(p): continue
-        print("downloading the PP-OCRv6 reader once: %s" % name)
-        urllib.request.urlretrieve(PP_URL + src + "?download=true", p + ".part")
+def _fetch(name):
+    """Path of a model file, downloaded once and checked against its pinned SHA-256."""
+    p = os.path.join(PP_DIR, name)
+    if not os.path.exists(p):
+        url, sha = PP_FILES[name]
+        print("downloading %s once" % name)
+        urllib.request.urlretrieve(url, p + ".part")
         if hashlib.sha256(open(p + ".part", "rb").read()).hexdigest() != sha:
-            os.remove(p + ".part"); raise RuntimeError("PP-OCRv6 %s failed its checksum" % name)
+            os.remove(p + ".part"); raise RuntimeError("%s failed its checksum" % name)
         os.replace(p + ".part", p)
-    return (cv2.dnn.readNetFromONNX(os.path.join(PP_DIR, "ppocrv6_rec.onnx")),
-            ["blank"] + _pp_chars(os.path.join(PP_DIR, "ppocrv6_rec.yml")) + [" "])
+    return p
+
+
+def _model(what, build):
+    """A model built once; if it can't be (offline, bad download, an OpenCV that can't load it) the analysis goes on
+    with Tesseract alone, said once."""
+    if _models.get(what) is None:
+        try: _models[what] = build()
+        except Exception as e:
+            _models[what] = False
+            print("WARNING: %s unavailable (%s); captions use Tesseract alone for it" % (what, e))
+    if _models[what] is False: raise RuntimeError(what + " unavailable")
+    return _models[what]
 
 
 def pp_model():
-    """(net, vocabulary); downloads the two files once (77 MB) and checks their SHA-256."""
-    global _pp
-    if _pp is False: raise RuntimeError("PP-OCRv6 unavailable")
-    if _pp is None:
-        try: _pp = _pp_fetch()
-        except Exception as e:     # offline, bad download, an OpenCV that can't load it: Tesseract alone, said once
-            _pp = False
-            print("WARNING: PP-OCRv6 reader unavailable (%s); captions are read by Tesseract only" % e)
-            raise
-    return _pp
+    """(net, vocabulary) of the PP-OCRv6 line reader (77 MB once)."""
+    return _model("PP-OCRv6 reader", lambda: (cv2.dnn.readNetFromONNX(_fetch("ppocrv6_rec.onnx")),
+                                              ["blank"] + _pp_chars(_fetch("ppocrv6_rec.yml")) + [" "]))
+
+
+_MEAN, _STD = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
+
+
+def pp_detect(bgr, long_side=640):
+    """Text line boxes [x, y, w, h] from PP-OCRv6's small detector (10 MB once), run with its long side at 640 px:
+    0.05 s a frame, and the same lines as the medium model at full size (0.97 s) on the references Tesseract
+    missed. DB post-processing with the model's own settings: probability 0.2, box score 0.45, unclip 1.4."""
+    net = _model("PP-OCRv6 detector", lambda: cv2.dnn.readNetFromONNX(_fetch("ppocrv6_small_det.onnx")))
+    H, W = bgr.shape[:2]; k = long_side / max(H, W)
+    h, w = max(32, round(H * k / 32) * 32), max(32, round(W * k / 32) * 32)
+    net.setInput(((cv2.resize(bgr, (w, h)).astype(np.float32) / 255 - _MEAN) / _STD).transpose(2, 0, 1)[None])
+    prob = net.forward()[0, 0]
+    n, lab, st, _ = cv2.connectedComponentsWithStats((prob > 0.2).astype(np.uint8))
+    boxes = []
+    for i in range(1, n):
+        bx, by, bw, bh, area = st[i]
+        if area < 4 or prob[lab == i].mean() < 0.45: continue
+        d = area * 1.4 / (2 * (bw + bh))           # DB's unclip (area x ratio / perimeter), on the box
+        x0, y0 = max(0, (bx - d) * W / w), max(0, (by - d) * H / h)
+        x1, y1 = min(W, (bx + bw + d) * W / w), min(H, (by + bh + d) * H / h)
+        boxes.append([int(x0), int(y0), int(x1 - x0), int(y1 - y0)])
+    return boxes
 
 
 def pp_read(bgr):
@@ -114,17 +147,43 @@ def smart(t):
     return t.replace("'", "’")
 
 
+def _sure(t, c, letters):
+    """A PP read worth using: confident, with enough letters, all Latin (the model also knows Chinese and Japanese;
+    a read with those letters is a misread of an English caption here)."""
+    return (c >= 0.9 and sum(ch.isalpha() for ch in t) >= letters
+            and all(unicodedata.name(ch, "").startswith("LATIN") for ch in t if ch.isalpha()))
+
+
+def det_hits(bgr, hits, min_h=16):
+    """Lines PP-OCRv6's detector finds in a frame that no Tesseract hit there covers (60% of the box), read by
+    PP-OCRv6: lines Tesseract can't read at all (cream serif over a red hoodie) or skipped (a caption's first line)."""
+    try: boxes = pp_detect(bgr)
+    except Exception: return []
+    ov = lambda a, b, i: max(0, min(a[i] + a[i + 2], b[i] + b[i + 2]) - max(a[i], b[i]))
+    # read already: a Tesseract line spanning most of the box's width (the box has padding, and an emoji Tesseract
+    # skips); a fragment ('going' in its line) is not
+    read = lambda b, r: ov(b, r, 0) >= 0.6 * b[2] and ov(b, r, 1) >= 0.5 * min(b[3], r[3])
+    out = []
+    H, W = bgr.shape[:2]
+    for b in boxes:
+        x, y, w, h = b
+        if h < min_h or w < h or any(read(b, r["bbox"]) for r in hits): continue   # tiny or vertical text; read already
+        if x < 3 or y < 3 or x + w > W - 3 or y + h > H - 3: continue   # cut by the frame's edge: a sign or a T-shirt, not an overlay
+        try: t, c = pp_read(bgr[y:y + h, x:x + w])
+        except Exception: return out
+        if _sure(t, c, 3): out.append(dict(text=smart(t), conf=round(100 * c, 1), bbox=b, source="det", reader="pp"))
+    return out
+
+
 def reread(crops, tess):
     """A caption line's text from PP-OCRv6 reads of its crops (a few frames), or Tesseract's `tess` when PP is
     unsure or reads the same letters with no more spaces (Tesseract keeps curly quotes and spacing then)."""
     letters = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
     try: reads = [pp_read(c) for c in crops]
-    except Exception: return tess        # pp_model already said why
-    # the model also knows Chinese/Japanese: a read with non-Latin letters is a misread of an English caption here
-    latin = lambda t: all(unicodedata.name(ch, "").startswith("LATIN") for ch in t if ch.isalpha())
+    except Exception: return tess        # _model already said why
     votes = {}
     for t, c in reads:
-        if c >= 0.9 and latin(t) and sum(ch.isalpha() for ch in t) >= 2: votes.setdefault(letters(t), []).append((c, t))
+        if _sure(t, c, 2): votes.setdefault(letters(t), []).append((c, t))
     if not votes: return tess
     t = respace(max(max(votes.values(), key=lambda v: (len(v), max(v))))[1], tess)
     # OCR drops spaces far more often than it invents them: with the same letters, more spaces wins

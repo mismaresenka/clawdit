@@ -73,7 +73,8 @@ next to the user's media or videos.
    than her own shots too ("a meme without a face", CHECK: one meme calibrated it); check the CHECK notes by eye and give a meme `"source": "reference"` (the clip often has an AI remake; never
    keep it). A clip that ends early: up to 6 frames are held, more ends the reel with the clip (`trim_end`).
    Each clip is one video; `clean.py` moves the reference to `references/done/` (still used for pairing). Drop OCR "captions"
-   that are text inside the meme footage (signs, its own caption): it comes from the reference with them.
+   that are text inside the meme footage (signs, its own caption): it comes from the reference with them. Drop
+   text that is part of any footage too (print on her T-shirt, a label): it is no overlay.
 1. Read `LEARNINGS.md`, which lists situations already solved.
 2. Run `python pipeline/prepare.py jobs/<name>`. It prints, per shot, the kind (video or still
    photo), a strategy, ranked candidates with reasons and sheets, and the captions. It also writes
