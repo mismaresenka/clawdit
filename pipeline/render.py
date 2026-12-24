@@ -47,7 +47,8 @@ def output_path(plan, A, work):
     """The plan's output path (relative to its work folder), or, when it sets none,
     final/<caption texts>.mp4: the plan's corrected texts, else the OCR reading, in screen order
     (no captions: "<reference name> recreated.mp4").
-    final/ sits next to jobs/ and holds every job's finished video (its comparison goes to output/), so a name another job already
+    final/studio (requests pulled from the studio) and final/inbox (clips given in the inbox) sit next to jobs/ and hold
+    every job's finished video (its comparison goes to output/), so a name another job already
     took gets this job's name added."""
     if plan["output"].get("path"): return os.path.join(work, plan["output"]["path"])
     ocr = {c["id"]: c["text"] for c in A["captions"]}
@@ -58,17 +59,20 @@ def output_path(plan, A, work):
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", " ".join(name.split()))
     if len(name) > 80: name = name[:80].rsplit(" ", 1)[0]      # keep Windows paths short; cut at a word
     name = name.strip(" .-") or "%s recreated" % os.path.splitext(os.path.basename(A["reference"]))[0]   # no captions: after the reference
-    job = os.path.dirname(os.path.abspath(work)); folder = os.path.join(os.path.dirname(os.path.dirname(job)), "final")
+    job = os.path.dirname(os.path.abspath(work))
+    kind = "studio" if any(f.startswith("d_") for f in (os.listdir(job) if os.path.isdir(job) else [])) else "inbox"   # studio pull names raw takes d_<id>
+    folder = os.path.join(os.path.dirname(os.path.dirname(job)), "final", kind)
     p = os.path.join(folder, name + ".mp4")
-    if os.path.exists(p) and not os.path.exists(sidecar(work, p, "_render.json")):
+    if (os.path.exists(p) or os.path.exists(review_path(p))) and not os.path.exists(sidecar(work, p, "_render.json")):   # output/ is shared by both
         p = os.path.join(folder, "%s (%s).mp4" % (name, os.path.basename(job)))
     return p
 
 
 def review_path(out):
-    """The side-by-side comparison of a finished video: output/<name>_review.mp4 when the video is in final/
-    (user's rule: final/ holds only videos, output/ only comparisons), else next to the video."""
+    """The side-by-side comparison of a finished video: output/<name>_review.mp4 when the video is in final/ or
+    final/<kind>/ (user's rule: final/ holds only videos, output/ only comparisons, in one folder), else next to the video."""
     folder, stem = os.path.split(os.path.splitext(out)[0])
+    if os.path.basename(os.path.dirname(folder)) == "final": folder = os.path.dirname(folder)
     if os.path.basename(folder) == "final": folder = os.path.join(os.path.dirname(folder), "output")
     return os.path.join(folder, stem + "_review.mp4")
 
@@ -172,7 +176,16 @@ def face_boxes(segs, frames, W, H, rel, per=8):
         r = seg.get("reframe", {}); z = float(r.get("zoom", 1.0)); s = max(W * z / sw, H * z / sh)
         ox, oy = (sw * s - W) * r.get("x", 0.5), (sh * s - H) * r.get("y", 0.5)
         out.append((x * s - ox, y * s - oy, w * s, h * s))
-    return out
+    return stray_faces_dropped(out)
+
+
+def stray_faces_dropped(faces):
+    """A detection far from where her face is in the other frames is a false one (water job: a 292 px "face" in a
+    corner sent the caption to 80% height): dropped when its centre is over 2 face heights from the median centre."""
+    if len(faces) < 3: return faces
+    mx = float(np.median([x + w / 2 for x, y, w, h in faces])); my = float(np.median([y + h / 2 for x, y, w, h in faces]))
+    mh = float(np.median([h for x, y, w, h in faces]))
+    return [f for f in faces if np.hypot(f[0] + f[2] / 2 - mx, f[1] + f[3] / 2 - my) <= 2 * mh]
 
 
 def covers(box, faces):
@@ -183,15 +196,18 @@ def covers(box, faces):
 
 
 def clear_of_face(box, faces, W, H, margin=0.02):
-    """A caption box moved off her face: above it (into Instagram's header area if need be, never off screen),
-    else below it, else 15% smaller and tried again. Returns (box, how) or (box, None) when it can't be cleared."""
+    """A caption box moved off her face, as little as possible (user's rule): just above her head or just under her
+    chin, whichever is nearer its place (above may reach into Instagram's header area, never off screen), else 15%
+    smaller and tried again. Returns (box, how) or (box, None) when it can't be cleared."""
     X, Y, PW, PH = box
     top, bot = min(y for x, y, w, h in faces), max(y + h for x, y, w, h in faces)
     m = margin * H
     for k in (1.0, 0.85, 0.72):
-        pw, ph = PW * k, PH * k; nx = X + (PW - pw) / 2
-        if top - m - ph >= 0.02 * H: return [round(nx), round(top - m - ph), round(pw), round(ph)], "above her face" + (" at %d%% size" % (100 * k) if k < 1 else "")
-        if bot + m + ph <= 0.97 * H: return [round(nx), round(bot + m), round(pw), round(ph)], "below her face" + (" at %d%% size" % (100 * k) if k < 1 else "")
+        pw, ph = PW * k, PH * k; nx = X + (PW - pw) / 2; size = " at %d%% size" % (100 * k) if k < 1 else ""
+        fits = [(y, how) for y, how in ((top - m - ph, "above her face"), (bot + m, "below her face")) if 0.02 * H <= y and y + ph <= 0.97 * H]
+        if fits:
+            y, how = min(fits, key=lambda o: abs(o[0] + ph / 2 - (Y + PH / 2)))
+            return [round(nx), round(y), round(pw), round(ph)], how + size
     return box, None
 
 

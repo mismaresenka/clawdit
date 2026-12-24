@@ -618,3 +618,12 @@ detector instead of CRAFT:
 - render names the video `final/<captions>.mp4`; verify writes its comparison to `output/<captions>_review.mp4`
   (render.review_path: next to the video when a plan sends it anywhere else). Plans pinned before the change pointed
   into output/: all 26 were repointed when the videos moved. studio push finds the video through the plan, unchanged.
+- **final/ split by origin (user's rule, 2026-12-24)**: `final/studio/` for studio requests (raw take named d_<id>, as pull
+  names it), `final/inbox/` for clips given in the inbox. output/ stays one flat folder of comparisons, so a caption name
+  counts as taken when its comparison exists there too. 28 plans repointed (10 studio, 18 inbox).
+
+## Captions moved off her face: as little as possible (user feedback on the water video, 2026-12-24)
+- The water caption landed at 80% height, far from the reference's top place: one false face (a 292 px box in a corner, 1 of
+  7 frames) set "below her face". render now drops a detection over 2 face heights from the median face, and takes the clear
+  spot (just above her head / just under her chin) nearest the caption's own place. Checked on all 28 jobs: only the water
+  video moves (now just under her chin). *(render.stray_faces_dropped, clear_of_face; tests case_stack, case_still)*

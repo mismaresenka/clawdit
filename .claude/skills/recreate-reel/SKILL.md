@@ -49,7 +49,7 @@ frames over the whole video, for matching gestures), `ref_shots.png`, the candid
 `.work/captions/caption_NN_fonts.png` (the crop above its best font matches). Run independent steps
 together (prepare every job of a batch in one go; read several sheets at once). Never skip a check.
 
-Folders stay tidy (user's rule): the finished video lands in `final/` and its `_review.mp4` comparison
+Folders stay tidy (user's rule): the finished video lands in `final/studio/` (studio requests) or `final/inbox/` (inbox clips) and its `_review.mp4` comparison
 in `output/` (one folder each for every job, nothing else in them; render and verify put them there), and everything else stays in the job's hidden
 `.work/`. Put your own scratch files (frame grids, crops) in `.work/` or the session scratchpad, never
 next to the user's media or videos.

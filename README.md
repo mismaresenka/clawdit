@@ -19,7 +19,7 @@ it meets a situation the pipeline can't handle yet.
 
 ## Daily use
 Download references and raw clips into `inbox/` without renaming them, then tell Claude Code
-`process the inbox`. Every job's results land in two folders, one for all jobs: `final/<captions>.mp4`
+`process the inbox`. Every job's results land in two folders, one for all jobs: `final/studio/` or `final/inbox/<captions>.mp4`
 (the finished video, named after its caption texts, e.g. `Soon I’ll finally wear a white dress.mp4`; set
 `output.path` in the plan to choose a name), and `output/<captions>_review.mp4` (reference and video side
 by side, for checking), and nothing else. Working files (plans, sheets, JSON) stay out of sight in each job's

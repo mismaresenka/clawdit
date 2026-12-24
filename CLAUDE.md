@@ -11,7 +11,8 @@ Recreates viral reference reels from the model's raw takes.
   the reference and raw takes: every working file (plan, sheets, JSON, caption images) goes in its
   hidden `jobs/<name>/.work/`, which `pipeline/clean.py` empties down to `plan.json` once the job is
   delivered.
-- `final/`: every job's finished video and nothing else; `output/`: every job's `_review.mp4` comparison
+- `final/`: every job's finished video and nothing else, in `final/studio/` (requests pulled from the studio) and
+  `final/inbox/` (clips given directly in the inbox); `output/`: every job's `_review.mp4` comparison
   (reference and video side by side) and nothing else (user's rule, 2026-12-24). Never leave working files in
   `jobs/<name>/`, `inbox/`, `final/` or `output/`.
 - `pipeline/`: the scripts. `pipeline/tests/run_tests.py` is the regression suite.

@@ -11,7 +11,7 @@ import os, sys, json, shutil, subprocess, time, difflib, re
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPE = os.path.dirname(HERE)
 PY = sys.executable
-FIX = os.path.join(HERE, "fixtures"); WORK = os.path.join(HERE, "_work", "jobs"); OUTPUT = os.path.join(HERE, "_work", "final"); REVIEWS = os.path.join(HERE, "_work", "output")   # same layout as jobs/ + final/ + output/
+FIX = os.path.join(HERE, "fixtures"); WORK = os.path.join(HERE, "_work", "jobs"); OUTPUT = os.path.join(HERE, "_work", "final", "studio"); REVIEWS = os.path.join(HERE, "_work", "output")   # same layout as jobs/ + final/ + output/
 results = []
 
 
@@ -151,9 +151,14 @@ def case_still():
           and all(os.path.exists(os.path.join(w, name + s)) for s in ("_render.json", "_verify.json")),
           ascii(got) + (out + out2)[-300:] * bool(code or code2))
     sys.path.insert(0, PIPE); import render
-    other = os.path.join(WORK, "case_other", ".work")
+    other = os.path.join(WORK, "case_other", ".work"); os.makedirs(other, exist_ok=True); open(os.path.join(other, "..", "d_other.mov"), "w").close()
     taken = render.output_path(named, json.load(open(os.path.join(w, "ref_analysis.json"), encoding="utf-8")), other)
     check("still: a name another job took gets the job's name", os.path.basename(taken) == name + " (case_other).mp4", ascii(taken))
+    mine = os.path.join(WORK, "case_inboxkind", ".work"); os.makedirs(mine, exist_ok=True); open(os.path.join(mine, "..", "clip.mp4"), "w").close()
+    kind = render.output_path(named, json.load(open(os.path.join(w, "ref_analysis.json"), encoding="utf-8")), mine)
+    check("still: studio jobs (raw take d_<id>) go to final/studio, inbox jobs to final/inbox; both comparisons to output/",
+          os.path.basename(os.path.dirname(taken)) == "studio" and os.path.basename(os.path.dirname(kind)) == "inbox"
+          and render.review_path(kind) == os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(kind))), "output", name + " (case_inboxkind)_review.mp4"), ascii(kind))
     emo = render.output_path(dict(named, captions=[dict(named["captions"][0], text="\U0001f9d4\U0001f3fc: \u201cHi there\u201d")]),
                              json.load(open(os.path.join(w, "ref_analysis.json"), encoding="utf-8")), other)
     check("still: an emoji with a skin tone leaves nothing in the name", os.path.basename(emo) == "\u201cHi there\u201d.mp4", ascii(emo))
@@ -408,6 +413,12 @@ def case_stack():
     check("stack: a caption over her face moves above it when there's room, else below, and then clears it",
           render.covers(box, face) == 1.0 and how_up == "above her face" and up[1] + up[3] <= 700 and how_down == "below her face"
           and down[1] >= 450 and render.covers(down, face) == 0.0 and render.covers([240, 1500, 600, 120], face) == 0.0, str((up, how_up, down, how_down)))
+    # moved as little as possible: under her chin when that's nearer than above her head; a stray detection is ignored
+    real = [(376, 540, 286, 320), (457, 300, 286, 304), (428, 510, 296, 314), (497, 509, 289, 315)]   # water job
+    near, how_near = render.clear_of_face([240, 700, 600, 120], [(400, 400, 280, 330)] * 4, W, H)
+    check("stack: a moved caption takes the clear spot nearest its place; a stray face far off is dropped",
+          how_near == "below her face" and render.stray_faces_dropped(real + [(0, 1190, 238, 292)]) == real
+          and render.stray_faces_dropped(real) == real, str((near, how_near)))
     # plain white text over her dark top (real ref 20): no full-width "box", no outline (it is dark 18 px out)
     dark = next((p for p in (os.path.join(PIPE, "..", "references", x, "20.mp4") for x in ("", "done")) if os.path.exists(p)), None)
     if dark:
@@ -590,7 +601,7 @@ def case_run():
     for j, fn in enumerate(sorted(os.listdir(os.path.join(FIX, "case_trim")))):
         dst = os.path.join(inbox, fn); shutil.copy(os.path.join(FIX, "case_trim", fn), dst); os.utime(dst, (t + j, t + j))
     code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox, "--jobs", jobs)
-    vids = os.listdir(os.path.join(d, "final")) if os.path.isdir(os.path.join(d, "final")) else []
+    vids = os.listdir(os.path.join(d, "final", "studio")) if os.path.isdir(os.path.join(d, "final", "studio")) else []
     revs = os.listdir(os.path.join(d, "output")) if os.path.isdir(os.path.join(d, "output")) else []
     check("run: inbox -> job -> video in final/ + comparison in output/, verified, in one command", len(vids) == 1
           and revs == [vids[0][:-4] + "_review.mp4"] and "checks passed" in out
@@ -602,7 +613,7 @@ def case_run():
     inbox2, jobs2 = os.path.join(d2, "inbox"), os.path.join(d2, "jobs"); os.makedirs(inbox2)
     for k in (0, 1): shutil.copytree(os.path.join(FIX, "case_trim"), os.path.join(jobs2, "same_%d" % k))
     code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox2, "--jobs", jobs2)
-    vids = sorted(os.listdir(os.path.join(d2, "final"))) if os.path.isdir(os.path.join(d2, "final")) else []
+    vids = sorted(os.listdir(os.path.join(d2, "final", "studio"))) if os.path.isdir(os.path.join(d2, "final", "studio")) else []
     check("run: two jobs with one caption get two videos", len(vids) == 2 and out.count("checks passed") == 2, str(vids) + out[-300:])
     # 2026-12-19: push found the video only through plan output.path, which caption-named plans don't set
     sys.path.insert(0, PIPE); import studio
@@ -622,7 +633,7 @@ def main():
     want = sys.argv[1:]
     if not os.path.exists(os.path.join(FIX, "extra", "ref_slowdrift.mp4")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
-    shutil.rmtree(OUTPUT, ignore_errors=True); shutil.rmtree(REVIEWS, ignore_errors=True)
+    shutil.rmtree(os.path.dirname(OUTPUT), ignore_errors=True); shutil.rmtree(REVIEWS, ignore_errors=True)
     t = time.time()
     for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("colour", case_colour), ("ocr", case_ocr), ("samepal", case_samepal), ("stack", case_stack), ("blur", case_blur), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("synced", case_synced), ("run", case_run)]:
         if not want or any(w in name for w in want): fn()
