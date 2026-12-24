@@ -601,3 +601,6 @@ detector instead of CRAFT:
   The ref_stack fixture (white text over a dark shirt) now reads as plain text too. *(analyze_ref outline; tests case_stack)*
 - **Overrides this round**: job 15's three are gone (the draft does it now); text fixes re-applied on 4, 14, 19, 20, both
   cinema jobs, lucy (OCR: 8 total, all caption text or emoji).
+- **Redoing a cleaned job from a new draft: keep the plan's output.path.** clean.py pins it to the delivered video; I rebuilt
+  8 plans from their drafts without it, so their re-renders took "(job)" names and the old videos stayed in output/. Fixed by
+  hand (new renders renamed to the old names, stale files deleted). Copy `output` from the old plan when replacing a plan.
