@@ -106,7 +106,9 @@ next to the user's media or videos.
    render again, up to 3 times. If a check itself is wrong for a new situation (a false failure),
    that is a pipeline gap: use the improvement protocol. Never ignore a failure or weaken a check.
 7. **Look at the result** (never skipped: verify passed a video that showed her stopping the
-   recording). Extract one frame per shot, the first frame after each cut, and the last second of
+   recording). User's rules to check on every job: no caption over her face (render moves captions off it and verify
+   checks it, but look), the reference's own footage in every shot that doesn't need her face, and caption boxes
+   proportional to the reference's (no box where the reference has plain text). Extract one frame per shot, the first frame after each cut, and the last second of
    every segment, and check them: no behind-the-scenes (setting up or stopping the camera), the
    caption doesn't cover a face, the subject is in frame, and no frame looks broken.
    Fix the plan if needed.

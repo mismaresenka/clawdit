@@ -137,8 +137,8 @@ HOLD_MAX = 6    # frames: a clip ending this close to the reference's end holds 
 def synced_draft(plan, A, raw, work, synced):
     """Draft for a clip already cut to the reference's audio: every shot shows the clip at the same moment
     (frames mapped by time, so a 24 fps clip in a 30 fps reel keeps its speed). Shots that show someone else
-    than the reel's creator (a meme: face identity), later shots with no face in another scene than her own shots
-    (a meme without a face: colour distance) and clips framed on black come from the reference.
+    than the reel's creator (a meme: face identity), crowds, shots with no face (the user wants the reference's own
+    footage wherever her face isn't needed) and clips framed on black come from the reference.
     A clip that ends early keeps its timing: up to HOLD_MAX frames short it holds its last frame, beyond that
     the reel ends where the clip does (a long freeze looks broken; the approved clip ends there too)."""
     import frames as fr
@@ -169,13 +169,12 @@ def synced_draft(plan, A, raw, work, synced):
             plan["segments"].append(dict(shot=s["id"], source="reference"))
             plan["notes"].append("%s: AUTO reference - a meme: it shows someone else than the reel's creator (face likeness %.2f)" % (s["id"], like))
             continue
-        if s is not A["shots"][0] and creator and like is None:   # no face: another scene than her own shots is a meme
-            d = fr.scene_distance(A["reference"], ranges, A["shots"].index(s), mine)
-            if d > fr.OTHER_SCENE:
-                plan["segments"].append(dict(shot=s["id"], source="reference"))
-                plan["notes"].append("%s: AUTO reference - a meme without a face: another scene than her own shots (colour distance %.2f > %.2f), CHECK" % (s["id"], d, fr.OTHER_SCENE))
-                continue
-            plan["notes"].append("%s: no face, same scene as her own shots (colour distance %.2f <= %.2f): kept from the clip" % (s["id"], d, fr.OTHER_SCENE))
+        if creator and like is None:   # user's rule (2026-12-24): the reference's own footage wherever her face isn't needed,
+            plan["segments"].append(dict(shot=s["id"], source="reference"))   # even when the clip remakes the shot
+            d = fr.scene_distance(A["reference"], ranges, A["shots"].index(s), mine) if mine else None
+            plan["notes"].append("%s: AUTO reference - no face in it, so the reference's own footage (%s)" % (s["id"],
+                                 "another scene than her shots, a meme" if d is not None and d > fr.OTHER_SCENE else "her own faceless shot: body, hands, close-up"))
+            continue
         if s is not A["shots"][0] and creator and like is not None:
             if like < fr.SAME_PERSON: plan["notes"].append("%s: face likeness to the creator %.2f, between same and other person: kept from the clip, CHECK" % (s["id"], like))
         a, b = at(s["start_frame"]), at(s["end_frame"])
@@ -193,6 +192,11 @@ def synced_draft(plan, A, raw, work, synced):
         if a < 0:   # shortcut: clips always start with the reference audio (user, 2026-12-22); flagged if one doesn't
             plan["notes"].append("%s: the clip starts %.2fs after the reference: its start is squeezed into the shot, CHECK" % (s["id"], -a / rf))
         plan["notes"].append("%s: AUTO synced - clip frames %d-%d at the reference's time (%.0f fps clip)" % (s["id"], max(0, a), min(b, last), rf))
+    if plan.get("timeline", {}).get("trim_end"):    # the shots past the clip's end come from the reference: the reel keeps its length
+        late = {s["id"] for s in A["shots"] if s["end_frame"] > end}
+        if late and all(g["source"] == "reference" for g in plan["segments"] if g["shot"].rstrip("ab") in late):
+            del plan["timeline"]
+            plan["notes"].append("timeline: the shots after the clip's end come from the reference, so the reel keeps its full length (no trim_end)")
 
 
 def drop_inside_reference(plan, A):

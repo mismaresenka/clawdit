@@ -12,7 +12,7 @@ import sys, os, json, subprocess
 import numpy as np, cv2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from motion import probe, frames
-from render import output_path, sidecar, fade_factors, fade_curve
+from render import output_path, sidecar, fade_factors, fade_curve, face_boxes, covers
 from align import take_range
 
 
@@ -237,6 +237,11 @@ def main(plan_path):
         if len(bad): detail += "; mismatched frames: %s" % ([int(b) for b in bad[:8]] + (["..."] if len(bad) > 8 else []))
         if c.get("burned_in"): detail += "; reference frames %s keep their own burned-in caption" % c["burned_in"]
         check("caption '%s'" % c["text"][:24].replace("\n", " / "), not len(bad), detail)
+        faces = face_boxes(R["segments"], c["frames"], W, H, rel)   # user's rule: a caption never hides her face
+        share = covers(c["box"], faces) if faces else 0.0
+        check("caption '%s' clear of her face" % c["text"][:24].replace("\n", " / "), share < 0.25,
+              ("covers her face in %d%% of the sampled frames" % round(100 * share)) + ("; %s" % c["moved"] if c.get("moved") else "")
+              if faces else "no face of hers under it")
 
     # text lifted from the reference: its solid pixels are on screen in its frames (every 5th frame checked)
     cap_ = cv2.VideoCapture(out_path)

@@ -33,6 +33,7 @@ job's .work/) <video>_render.json (what was rendered, frame by frame - verify.py
 and caption_png/
 """
 import sys, os, re, json, subprocess, unicodedata
+import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from caption import render as render_caption, FONTS, anchor_box, lift_mask
 from motion import probe
@@ -135,6 +136,57 @@ def effective_segments(plan, A):
     return out, t0, t1
 
 
+def take_frame(seg, k):
+    """Source frame shown at frame k of a take segment (None for reference frames)."""
+    if seg["mode"] == "reference": return None
+    a = int(seg["source_in_frame"])
+    if seg["mode"] == "hold": return a
+    if seg["mode"] == "retime": return a + int(k * (int(seg["source_out_frame"]) - a) / seg["n"])
+    return a + min(max(k - seg.get("pad_start", 0), 0), seg["take_frames"] - 1)
+
+
+def face_boxes(segs, frames, W, H, rel, per=8):
+    """Her face (x, y, w, h in output pixels) on up to `per` output frames of [a, b), from the take frames under
+    them (a caption on the output would hide what it covers). Reference frames and frames with no face are skipped."""
+    import cv2
+    from frames import _face_detector
+    from motion import probe
+    a, b = frames; out = []
+    for t in sorted(set(np.linspace(a, b - 1, per).astype(int))):
+        seg = next((s for s in segs if s["pos"] <= t < s["pos"] + s["n"]), None)
+        if not seg or seg["mode"] == "reference" or seg.get("fit", "fill") != "fill": continue
+        path = rel(seg["source"]); cap = cv2.VideoCapture(path); cap.set(cv2.CAP_PROP_POS_FRAMES, take_frame(seg, t - seg["pos"]))
+        ok, f = cap.read()
+        if not ok: continue
+        sh, sw = f.shape[:2]; det = _face_detector(sw, sh); fs = det.detect(f)[1] if det is not None else None
+        if fs is None or not len(fs): continue
+        x, y, w, h = max(fs, key=lambda r: r[2] * r[3])[:4]
+        r = seg.get("reframe", {}); z = float(r.get("zoom", 1.0)); s = max(W * z / sw, H * z / sh)
+        ox, oy = (sw * s - W) * r.get("x", 0.5), (sh * s - H) * r.get("y", 0.5)
+        out.append((x * s - ox, y * s - oy, w * s, h * s))
+    return out
+
+
+def covers(box, faces):
+    """Share of the frames where the caption box covers more than 10% of her face."""
+    X, Y, PW, PH = box
+    hit = [max(0, min(X + PW, x + w) - max(X, x)) * max(0, min(Y + PH, y + h) - max(Y, y)) > 0.1 * w * h for x, y, w, h in faces]
+    return sum(hit) / len(hit) if hit else 0.0
+
+
+def clear_of_face(box, faces, W, H, margin=0.02):
+    """A caption box moved off her face: above it (into Instagram's header area if need be, never off screen),
+    else below it, else 15% smaller and tried again. Returns (box, how) or (box, None) when it can't be cleared."""
+    X, Y, PW, PH = box
+    top, bot = min(y for x, y, w, h in faces), max(y + h for x, y, w, h in faces)
+    m = margin * H
+    for k in (1.0, 0.85, 0.72):
+        pw, ph = PW * k, PH * k; nx = X + (PW - pw) / 2
+        if top - m - ph >= 0.02 * H: return [round(nx), round(top - m - ph), round(pw), round(ph)], "above her face" + (" at %d%% size" % (100 * k) if k < 1 else "")
+        if bot + m + ph <= 0.97 * H: return [round(nx), round(bot + m), round(pw), round(ph)], "below her face" + (" at %d%% size" % (100 * k) if k < 1 else "")
+    return box, None
+
+
 def main(plan_path):
     sys.stdout.reconfigure(errors="replace")    # caption-named paths must not crash a cp1252 console
     plan = json.load(open(plan_path, encoding="utf-8"))
@@ -183,8 +235,19 @@ def main(plan_path):
             ccx = (bx + bw / 2) / A["width"]
             ccy = ((by + bh / 2) - cy) / ch if out.get("layout", "fill") == "fill" else (by + bh / 2) / A["height"]
             ccy = max(ccy, IG_TOP_SAFE + ph / 2 / H)
-        placed.append(dict(text=text, ref=ref, style=style, frames=[s, e], png=png,
-                           box=[round(ccx * W - pw / 2), round(ccy * H - ph / 2), pw, ph]))
+        box = [round(ccx * W - pw / 2), round(ccy * H - ph / 2), pw, ph]; moved = None
+        faces = face_boxes(segs, (s, e), W, H, rel) if "center" not in c and not c.get("keep_place") else []
+        if faces and covers(box, faces) >= 0.25:     # her face must stay visible (user's rule): move the caption off it
+            new, how = clear_of_face(box, faces, W, H)
+            if how:
+                if new[2] != pw:                     # smaller: redraw at that size
+                    png, pw, ph = render_caption(text, style, scale * new[2] / pw, png, font=font_spec(c.get("font")))
+                    new = [new[0], new[1], pw, ph]
+                moved = "moved %s (it covered her face in %d%% of its frames)" % (how, round(100 * covers(box, faces)))
+                print("caption %r: %s" % (text.split("\n")[0][:40], moved)); box = new
+            else:
+                print("caption %r covers her face and can't be moved clear of it, CHECK" % text.split("\n")[0][:40])
+        placed.append(dict(text=text, ref=ref, style=style, frames=[s, e], png=png, box=box, moved=moved))
 
     chains, labels = [], []
     for i, seg in enumerate(segs):
@@ -285,7 +348,7 @@ def main(plan_path):
         k = len(inputs); inputs.append(c["png"])
         chains.append("[%s][%d:v]overlay=%d:%d:enable='%s'[c%d]" % (last, k, x, y, on, j))
         last = "c%d" % j
-        report.append(dict(text=c["text"], frames=[s, e], box=c["box"], png=c["png"], burned_in=skip))
+        report.append(dict(text=c["text"], frames=[s, e], box=c["box"], png=c["png"], burned_in=skip, **({"moved": c["moved"]} if c.get("moved") else {})))
     chains.append("[%s]format=yuv420p[vout]" % last)
 
     trimmed = t0 > 0 or t1 < A["frames"]

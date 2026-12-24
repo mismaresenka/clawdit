@@ -579,3 +579,25 @@ detector instead of CRAFT:
   is a few seconds). Rendering jobs by hand: one after the other. *(run.RENDER; test case_run, which fails without it)*
 - OCR text fixed from the crops: a straight apostrophe read as curly (both cinema jobs); "Watchthis2-5timestofix / your
   algorith" (spaces lost in a tight condensed font). 3 overrides, no other changes.
+
+## User feedback on the synced batch (2026-12-24): her face, reference footage, a box that wasn't there
+- **A caption must never hide her face (user's rule, check every job).** The reference's caption place lands on her face
+  when the clip frames her bigger or higher than the creator (the AI clips usually do). render now finds her face in the
+  take frames under each caption (8 frames, YuNet, mapped through the fill/reframe) and, when the caption covers more than
+  10% of it in a quarter of those frames, moves it above her face (into Instagram's header area if need be), else below,
+  else 85%/72% size. verify checks "caption clear of her face". Fixed in 9 of 14 synced jobs (above: Tattoos, Men: Women's
+  standards, both cinema; below: What made you fall, Watch this 2-5 times, Trying to figure out, both No revenge) and 1 of
+  8 earlier studio jobs (skinny tall boy, 25%: already uploaded). A plan can pin a caption with "center" or "keep_place".
+  *(render.face_boxes/covers/clear_of_face, verify; test case_stack)*
+- **The reference's own footage wherever her face isn't needed (user's rule)**, even when the clip remakes the shot well
+  (ref 15's neck close-ups, ref 13's hands holding the bodysuit). Synced drafts now take every shot without a face from
+  the reference (scene distance only names it in the note). When the shots past the clip's end all come from the
+  reference, the reel keeps its full length (no trim_end: refs 4, 6, 14, 20 regained 10-12 frames). *(prepare.synced_draft)*
+- **A dark top taken for a full-width black caption box** (ref 20: a 720x330 "plate" behind one line of plain text):
+  full-width bands are plates only if solid, at least 92% their colour (a header band 96%, her top with hair and
+  blanket 82.5%). *(analyze_ref plate check, ANALYSIS_VERSION 22)*
+- **Then a thick black outline that isn't there**: around white text on a dark top the "outline" ring stays dark to 18 px
+  (refs 19, 20); real outlines end 3-4 px out (refs 10, the pink video). Dark 7-12 px out = background, no outline.
+  The ref_stack fixture (white text over a dark shirt) now reads as plain text too. *(analyze_ref outline; tests case_stack)*
+- **Overrides this round**: job 15's three are gone (the draft does it now); text fixes re-applied on 4, 14, 19, 20, both
+  cinema jobs, lucy (OCR: 8 total, all caption text or emoji).

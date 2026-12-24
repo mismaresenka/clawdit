@@ -13,7 +13,7 @@ from motion import probe, motion_curve
 from textfind import det_hits, find_text, reread
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 20     # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 22     # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 DET_EVERY = 15            # PP-OCRv6's text detector every 15th frame (twice a second): lines Tesseract never read
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
@@ -166,8 +166,10 @@ def line_from_event(path, e, frame, nframes, bounds, W):
     if len(rows) and len(cols):
         bx, by, bw_, bh = px + cols[0], py + rows[0], cols[-1] - cols[0] + 1, rows[-1] - rows[0] + 1
         # a caption plate hugs its text; a dark shirt or wall behind the text reaches far beyond it.
-        # Full-width bands (meme headers) are plates however tall they are.
-        if bw_ < 0.95 * W and max(x - bx, bx + bw_ - x - w, y - by, by + bh - y - h) > 1.2 * h:
+        # Full-width bands (meme headers) are plates however tall they are, if they are solid: a header band is 96% its
+        # colour, a dark top or blanket filling the width only 82% (ref 20, with hair and folds in it)
+        band = bw_ >= 0.95 * W and close[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1].mean() >= 0.92
+        if not band and max(x - bx, bx + bw_ - x - w, y - by, by + bh - y - h) > 1.2 * h:
             rows = cols = np.zeros(0, int)
     if len(rows) and len(cols):     # no plate-coloured band around the text: treat it as plain text
         box = close[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
@@ -228,7 +230,11 @@ def line_from_event(path, e, frame, nframes, bounds, W):
               (lambda c: cv2.cvtColor(c, cv2.COLOR_BGR2HSV)[..., 2] > 190)
         stable_opp = np.logical_and.reduce([opp(c) for c in crops])
         fr = [stable_opp[dil(keep, k) & ~dil(keep, k - 1)].mean() if (dil(keep, k) & ~dil(keep, k - 1)).any() else 0
-              for k in range(1, 7)]
+              for k in range(1, 13)]
+        # still dark 7-12 px out: a dark background (her top, a dark room), not an outline (real outlines end 3-4 px
+        # out; refs 19, 20 stayed dark to 18 px with no outline in the reference)
+        if np.mean(fr[6:12]) > 0.5: fr = [0.0] * 6
+        fr = fr[:6]
         # the band touching the letters is often a soft anti-aliased edge: let the outline start at band 1 or 2
         start = next((k for k in (1, 2) if fr[k - 1] > 0.5), None)
         width = 0

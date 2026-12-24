@@ -355,8 +355,8 @@ def case_stack():
     out = os.path.join(WORK, "stack"); shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
     A = analyze_ref.analyze(os.path.join(FIX, "extra", "ref_stack.mp4"), out)
     c = A["captions"]; st = c[0]["style"] if c else {}
-    check("stack: outlined 4-line caption over a dark shirt is one white block, not boxed", len(c) == 1 and len(st["lines"]) == 4
-          and st["text_color"] == [255, 255, 255] and not st["plate"] and max(st.get("outline", {}).get("color", [255])) < 80,
+    check("stack: white 4-line caption over a dark shirt is one white block, not boxed, no outline (dark all around)", len(c) == 1 and len(st["lines"]) == 4
+          and st["text_color"] == [255, 255, 255] and not st["plate"] and not st.get("outline"),
           str([(x["text"], x["start_frame"], x["end_frame"], x["style"]["plate"], x["style"]["text_color"], x["style"].get("outline")) for x in c]))
     # OCR missed the top line's first second: still one block (measured on a real reference)
     L = lambda y, s, e: dict(start=s, end=e, style=dict(glyph_bbox=[100, y, 500, 41], plate=False, text_color=[255, 255, 255]))
@@ -396,6 +396,22 @@ def case_stack():
         import frames as fr
         check("stack: a crowd has many faces in every frame, her shot one or two",
               fr.face_count(crowd, 172, 240) >= fr.CROWD > fr.face_count(crowd, 0, 107), "")
+
+    # a caption never hides her face (user's rule): moved above her face when there is room, else below, else smaller
+    import render
+    W, H = 1080, 1920; face = [(400, 120, 280, 330)] * 4                  # her face high in the frame: no room above
+    box = [240, 200, 600, 120]                                             # the reference's caption place: across her eyes
+    up, how_up = render.clear_of_face([240, 760, 600, 120], [(400, 700, 280, 330)] * 4, W, H)
+    down, how_down = render.clear_of_face(box, face, W, H)
+    check("stack: a caption over her face moves above it when there's room, else below, and then clears it",
+          render.covers(box, face) == 1.0 and how_up == "above her face" and up[1] + up[3] <= 700 and how_down == "below her face"
+          and down[1] >= 450 and render.covers(down, face) == 0.0 and render.covers([240, 1500, 600, 120], face) == 0.0, str((up, how_up, down, how_down)))
+    # plain white text over her dark top (real ref 20): no full-width "box", no outline (it is dark 18 px out)
+    dark = next((p for p in (os.path.join(PIPE, "..", "references", x, "20.mp4") for x in ("", "done")) if os.path.exists(p)), None)
+    if dark:
+        out = os.path.join(WORK, "stack20"); shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
+        st = analyze_ref.analyze(dark, out)["captions"][0]["style"]
+        check("stack: white text over a dark top is plain text, not boxed, not outlined", not st["plate"] and not st.get("outline"), str(st.get("plate_bbox")) + str(st.get("outline")))
 
 
 def case_setup():
