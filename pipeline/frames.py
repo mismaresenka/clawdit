@@ -47,6 +47,20 @@ def face_ids(path, ranges, per=5):
     return out
 
 
+CROWD = 5   # faces in every sampled frame: a crowd (measured: crowd memes 18-71 (refs 4, 20); her own shots 1-3 in all 16 references so far)
+
+
+def face_count(path, a, b, per=3):
+    """Fewest faces (at least 3% of the frame high) over `per` frames of [a, b): a crowd keeps many in every frame."""
+    cap = cv2.VideoCapture(path); n = []
+    for i in np.linspace(a, b - 1, per).astype(int):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(i)); ok, f = cap.read()
+        if not ok: continue
+        det = _face_detector(f.shape[1], f.shape[0]); fs = det.detect(f)[1] if det is not None else None
+        n.append(0 if fs is None else int(sum(1 for r in fs if r[3] >= 0.03 * f.shape[0])))
+    return min(n) if n else 0
+
+
 def likeness(feats, ref_feats):
     """How much the faces in `feats` look like the person in `ref_feats` (median over frames of the best cosine
     match); None when either has no face."""

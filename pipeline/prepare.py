@@ -161,6 +161,10 @@ def synced_draft(plan, A, raw, work, synced):
             plan["notes"].append("%s: AUTO reference - only %d%% of the frame is picture (framed on black), so it is an added clip" % (s["id"], 100 * s["picture"]))
             continue
         like = fr.likeness(f, creator) if f is not creator else 1.0
+        if s is not A["shots"][0] and (n := fr.face_count(A["reference"], s["start_frame"], s["end_frame"])) >= fr.CROWD:
+            plan["segments"].append(dict(shot=s["id"], source="reference"))   # the clip can only have an AI remake of a crowd
+            plan["notes"].append("%s: AUTO reference - a crowd (%d faces in every frame), not her performance" % (s["id"], n))
+            continue
         if len(A["shots"]) > 1 and like is not None and like < fr.OTHER_PERSON:
             plan["segments"].append(dict(shot=s["id"], source="reference"))
             plan["notes"].append("%s: AUTO reference - a meme: it shows someone else than the reel's creator (face likeness %.2f)" % (s["id"], like))
@@ -189,6 +193,24 @@ def synced_draft(plan, A, raw, work, synced):
         if a < 0:   # shortcut: clips always start with the reference audio (user, 2026-12-22); flagged if one doesn't
             plan["notes"].append("%s: the clip starts %.2fs after the reference: its start is squeezed into the shot, CHECK" % (s["id"], -a / rf))
         plan["notes"].append("%s: AUTO synced - clip frames %d-%d at the reference's time (%.0f fps clip)" % (s["id"], max(0, a), min(b, last), rf))
+
+
+def drop_inside_reference(plan, A):
+    """Text shown only inside shots taken from the reference (a screenshot, a meme's own caption, a sign) comes
+    with those frames: it is no caption to draw. A caption that runs into one of her shots is kept."""
+    ref = {s["shot"] for s in plan["segments"] if s["source"] == "reference"}
+    spans = []
+    for s in A["shots"]:                          # runs of consecutive reference shots: text may span several of them
+        if s["id"] not in ref: continue
+        if spans and spans[-1][1] == s["start_frame"]: spans[-1] = (spans[-1][0], s["end_frame"])
+        else: spans.append((s["start_frame"], s["end_frame"]))
+    inside = lambda c: any(a <= c["start_frame"] and c["end_frame"] <= b for a, b in spans)
+    gone = {c["id"] for c in A["captions"] if inside(c)}
+    if not gone: return
+    plan["captions"] = [c for c in plan["captions"] if c["id"] not in gone]
+    plan["notes"] = [n for n in plan["notes"] if not (n.startswith("captions: ") and n.split()[1] in gone)]
+    plan["notes"].append("captions: AUTO dropped %d text(s) shown only inside shots taken from the reference (%s): "
+                         "those frames bring them" % (len(gone), ", ".join(sorted(gone))))
 
 
 def frame_grid(path, out_png, tiles=28, height=220, cols=10):
@@ -326,6 +348,7 @@ def main(job):
                    "no raw take" if not top else "the take can only fill it weakly (%s), so it is probably an insert" % top.get("reason", ""))
             plan["notes"].append("%s (%s): AUTO reference - %s" % (s["id"], s.get("kind", "video"), why))
         plan["segments"].append(seg)
+    drop_inside_reference(plan, A)
     for f_ in pend: f_.result()
     bg.shutdown()
     json.dump(plan, open(os.path.join(work, "plan.draft.json"), "w"), indent=2)

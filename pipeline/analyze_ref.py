@@ -13,7 +13,7 @@ from motion import probe, motion_curve
 from textfind import det_hits, find_text, reread
 from caption import match_font_lines
 
-ANALYSIS_VERSION = 18     # bump when the analysis output changes, so old job analyses are redone
+ANALYSIS_VERSION = 20     # bump when the analysis output changes, so old job analyses are redone
 SAMPLE_EVERY = 3          # OCR every 3rd frame (0.1 s at 30 fps)
 DET_EVERY = 15            # PP-OCRv6's text detector every 15th frame (twice a second): lines Tesseract never read
 CUT_THRESHOLD = 0.35      # Bhattacharyya histogram distance that counts as a hard cut
@@ -318,6 +318,7 @@ def group_blocks(lines, W, texts=()):
                     and -0.15 * max(lh, gh) <= gy - (ly + lh) < 0.9 * max(lh, gh) + 4   # boxes of tall glyph masks can touch
                     and (min(lx + lw, gx + gw) > max(lx, gx) or abs((lx + lw / 2) - (gx + gw / 2)) < 0.15 * W)):
                 host = b; break
+            if together and per_line_plates(last, l, W): host = b; break
         if not host and part[id(l)] is not None:
             for b in blocks:           # within the block's rows or just below them (re-readings of a row merge in dedupe_rows)
                 top = min(x["style"]["glyph_bbox"][1] for x in b); bot = max(x["style"]["glyph_bbox"][1] + x["style"]["glyph_bbox"][3] for x in b)
@@ -327,6 +328,44 @@ def group_blocks(lines, W, texts=()):
         if host: host.append(l)
         else: blocks.append([l])
     return [dedupe_rows(b) for b in blocks]
+
+
+def own_rows(l):
+    """Trim a line's glyph mask and box to its main band of ink rows: a box taken a little tall takes in the
+    edge of the line above or below it (touching per-line boxes), which skews its size and font match."""
+    m = l["gmask"]; rows = m.any(axis=1)
+    runs, a = [], None
+    for i, r in enumerate(list(rows) + [False]):
+        if r and a is None: a = i
+        if not r and a is not None: runs.append((a, i)); a = None
+    if len(runs) < 2: return
+    r0, r1 = max(runs, key=lambda r: m[r[0]:r[1]].sum())
+    cols = np.where(m[r0:r1].any(axis=0))[0]; c0, c1 = cols[0], cols[-1] + 1
+    x, y, w, h = l["style"]["glyph_bbox"]
+    l["gmask"] = m[r0:r1, c0:c1]
+    l["style"] = dict(l["style"], glyph_bbox=[int(x + c0), int(y + r0), int(c1 - c0), int(r1 - r0)])
+
+
+def per_line_plates(last, l, W):
+    """Instagram's per-line boxes: each line has its own plate and the plates touch (their glyph boxes can overlap,
+    as a tall crop takes in the next line). A line right under such a box, read as text in the box's own colour,
+    is a box the plate finder missed (its top touches the box above): it becomes a boxed line of the block."""
+    p0 = last["style"].get("plate_bbox")
+    if not p0: return False
+    centred = abs((p0[0] + p0[2] / 2) - (l["style"]["glyph_bbox"][0] + l["style"]["glyph_bbox"][2] / 2)) < 0.15 * W
+    if l["style"].get("plate") and l["style"].get("plate_bbox"):
+        p1 = l["style"]["plate_bbox"]
+        if not (centred and -0.6 * min(p0[3], p1[3]) <= p1[1] - (p0[1] + p0[3]) <= 4): return False
+        own_rows(last); own_rows(l); return True
+    gx, gy, gw, gh = l["style"]["glyph_bbox"]
+    if not (centred and -0.5 * gh <= gy - (p0[1] + p0[3]) <= 4
+            and np.abs(np.array(l["style"]["text_color"]) - np.array(last["style"]["plate_color"])).max() < 40): return False
+    lg = last["style"]["glyph_bbox"]; mx = lg[0] - p0[0]
+    l["style"] = dict(l["style"], plate=True, plate_color=last["style"]["plate_color"], text_color=last["style"]["text_color"],
+                      corner_radius=last["style"].get("corner_radius", 0), plate_bbox=[gx - mx, p0[1] + p0[3], gw + 2 * mx, gy + gh - p0[1] - p0[3]])
+    l["style"].pop("outline", None); l["style"].pop("colour_doubt", None)
+    l["gmask"] = ~l["gmask"]                         # its mask was the box around the letters: the letters are the rest
+    own_rows(last); own_rows(l); return True
 
 
 def dedupe_rows(blk):

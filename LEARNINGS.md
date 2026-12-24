@@ -527,3 +527,42 @@ detector instead of CRAFT:
       from the reference (not built: one reference with a sign-filled meme so far).
     - The fuller-reading rule has no regression test of its own (the cc2e84 benchmark covers it).
 
+
+## Synced batch of 8 (2026-12-24, refs 4, 6, 10, 13, 14, 15, 19, 20; inbox, no studio brief)
+- **Two references on one sound** (4 and 20, "You're the only girl I talk to" / "His following list"): sort_inbox
+  flagged "audio matches two references" (0.95-0.97 vs 0.71-0.72). Pairing by eye was clear (table + palms vs forehead +
+  staircase): each clip remakes its own reference. run.py stops on such a flag until the pairing is confirmed in .groups.json.
+- **Crowd memes kept from the clip** (refs 4, 20: face likeness 0.21/0.26, between "same" and "other person"): the clip
+  only has an AI remake of a crowd. A shot with >= 5 faces in every sampled frame now comes from the reference.
+  Measured: crowds 18-71 faces; her own shots 1-3 across all 16 references. *(frames.face_count/CROWD,
+  prepare.synced_draft)*
+- **Text inside shots taken from the reference read as captions** (ref 10: 49 Google/Reddit screenshot lines; ref 6: chat
+  bubbles; ref 14: the hamster meme's caption; ref 19: "his way of being:" over 3 reference shots). They come with those
+  frames, so the draft drops them (runs of consecutive reference shots count as one). A caption that runs into one of her
+  shots is kept. This also stopped the flag flood that cut the top off run.py's summary. Side effect: the file name no
+  longer includes an insert's burned-in caption. *(prepare.drop_inside_reference; test case_still)*
+- **Instagram per-line white boxes split into 3 captions, again** (ref 14; ref_12 was fixed by hand before, so this time
+  it's a pipeline fix): plates that touch now join one block. A line under such a box, read as "white text" in the box's own
+  colour, is a box the plate finder missed: it gets the box. Each line's glyph box is trimmed to its own band of ink rows,
+  because a tall crop took in the next line's edge (line boxes 57 px for 40 px letters), which skewed size and font
+  (Barlow Condensed -> DM Sans Bold). *(analyze_ref.per_line_plates/own_rows, ANALYSIS_VERSION 20)*
+- **verify failed reference shots that are still pictures** (crowd photos: motion 0.00-0.01 per frame): every offset matched
+  alike (1.68 at 0 and +1), so "best offset" came out +1/+2. Offset 0 now passes when tied with the best within 0.05; a real
+  1-frame shift costs >= 0.5. A test checks that a 2-frame shift still fails. *(verify.at_zero; test case_trim)*
+- **Output name kept a skin-tone mark** ("🏼 “You’re…"): emoji were stripped, not their modifiers. *(render.output_path)*
+- **Body close-ups taken for memes** (ref 15, "Tattoos I want from Him"): the creator's own neck close-ups have no face
+  and another colour than her room (scene distance 0.54-0.85 > 0.52), so the draft took the reference's (another
+  woman's skin). The clip performs them on the model. Override; open gap below.
+- **The clip's cuts don't match the reference's** (ref 15: the clip cuts to the close-ups ~1 s later, and has 3 close-ups for
+  4): same-moment mapping showed her face in the first close-up. Override: each close-up retimed from the clip's own shot
+  (cuts found by frame difference at 117, 138, 162), the last one shared by two shots, 0.47-0.8x speed, full length kept.
+- **Emoji-only caption** (💋✨ under every close-up, ref 15): OCR never sees it. Added by hand with its measured box.
+- Overrides: 4 (1 emoji + text), 14 (curly apostrophes), 15 (sources, timeline, emoji), 19 (emoji), 20 (OCR text);
+  6, 10, 13: none.
+
+## Open gaps (2026-12-24)
+- Faceless close-ups of the creator vs memes: scene distance can't tell them apart (ref 15). Idea if it repeats: when the clip
+  at that moment shows skin/close-up content too (a remake), and the caption speaks about her ("I", "Him"), keep the clip.
+- Synced clips whose own cuts differ from the reference's: snap each reference shot to the clip's nearest own shot (cuts by
+  frame difference) when the same-moment frame lies in a different shot. One case so far.
+- Emoji with no text next to them aren't found by OCR. Idea: look for small saturated blobs that stay in place across shots.

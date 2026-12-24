@@ -53,7 +53,7 @@ def output_path(plan, A, work):
     texts = [c.get("text") or ocr.get(c["id"], "") for c in plan.get("captions", [])]
     name = unicodedata.normalize("NFC", " - ".join(" ".join(t.split()) for t in texts if t.strip()))
     name = "".join(ch for ch in name if unicodedata.category(ch) not in ("So", "Cf", "Cs", "Co", "Cn")
-                   and not "\ufe00" <= ch <= "\ufe0f")              # emoji and their joiners/variation marks
+                   and not "\ufe00" <= ch <= "\ufe0f" and not "\U0001f3fb" <= ch <= "\U0001f3ff")   # emoji, joiners, variation and skin-tone marks
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", " ".join(name.split()))
     if len(name) > 80: name = name[:80].rsplit(" ", 1)[0]      # keep Windows paths short; cut at a word
     name = name.strip(" .-") or "%s recreated" % os.path.splitext(os.path.basename(A["reference"]))[0]   # no captions: after the reference

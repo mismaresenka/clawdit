@@ -16,6 +16,14 @@ from render import output_path, sidecar, fade_factors, fade_curve
 from align import take_range
 
 
+STILL_TIE = 0.05   # a still picture matches every offset alike (measured ties: 1.68/1.68, 1.66/1.66); a real 1-frame shift costs >= 0.5
+
+
+def at_zero(errs):
+    """The output matches the source at offset 0: the best offset, or tied with it (a still picture has no offset to find)."""
+    return 0 in errs and errs[0] < 8 and errs[0] - min(errs.values()) < STILL_TIE
+
+
 def md5_audio(path):
     r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-c", "copy", "-f", "md5", "-"],
                        capture_output=True, text=True)
@@ -115,7 +123,7 @@ def main(plan_path):
                 fe = np.abs(O[pos:pos + n] - S[np.arange(n) + a])[:, mask].mean(axis=1)   # grey frames: per-frame error
                 ref_match.update(pos + int(i) for i in np.where(fe < 8)[0])
             best = min(errs, key=errs.get); fmt = lambda o: "%.2f" % errs[o] if o in errs else "n/a"
-            check("segment %s (reference)" % seg["shot"], best == 0 and errs[0] < 8,
+            check("segment %s (reference)" % seg["shot"], at_zero(errs),
                   "best offset %+d (mean abs err %s at 0, %s at -1, %s at +1)" % (best, fmt(0), fmt(-1), fmt(1)))
             continue
         sp = rel(seg["source"])
@@ -150,7 +158,7 @@ def main(plan_path):
                 if off not in errs or e_ < errs[off][0]: errs[off] = (e_, name)
         best = min(errs, key=lambda o: errs[o][0])
         fmt = lambda o: "%.2f" % errs[o][0] if o in errs else "n/a"
-        check("segment %s (%s)" % (seg["shot"], mode), best == 0 and errs[0][0] < 8,
+        check("segment %s (%s)" % (seg["shot"], mode), at_zero({o: e[0] for o, e in errs.items()}),
               "best offset %+d (mean abs err %s at 0, %s at -1, %s at +1)%s" % (best, fmt(0), fmt(-1), fmt(1),
               "" if errs.get(0, (99,))[0] < 8 else " - output does not match the source frames"))
         used = list(maps.values())[0](0)

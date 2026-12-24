@@ -65,6 +65,14 @@ def case_trim():
     check("trim: font is condensed", c and "Condensed" in c[0]["style"]["font"]["name"], c and c[0]["style"]["font"]["name"])
     check("trim: draft uses trim", P["segments"][0].get("mode") == "trim", str(P["segments"]))
     render_verify("case_trim", P, "draft")
+    r = os.path.join(d, ".work", "out_draft_render.json"); rec = open(r).read(); R = json.loads(rec)
+    R["segments"][0]["source_in_frame"] += 2; json.dump(R, open(r, "w"))     # the record claims frames 2 later than rendered
+    code, out = sh(os.path.join(PIPE, "verify.py"), os.path.join(d, ".work", "plan_draft.json")); open(r, "w").write(rec)
+    check("trim: verify catches a 2-frame shift", code != 0 and "FAIL  segment shot00" in out, out[-300:])
+    sys.path.insert(0, PIPE); from verify import at_zero
+    check("verify: a still picture's tied offsets pass, a real shift fails",
+          at_zero({0: 1.68, -1: 3.25, 1: 1.68}) and at_zero({0: 1.66, -1: 2.73, 1: 1.66, 2: 1.659}) and not at_zero({0: 1.71, 1: 1.61, 3: 1.2})
+          and not at_zero({0: 9.0, 1: 9.0}), "")
     sys.path.insert(0, PIPE); from caption import anchor_box; from analyze_ref import get_frame; import numpy as np, cv2
     st = A["captions"][0]["style"]; ax, ay, aw, ah = anchor_box(st); box = [ax + aw // 4, ay + 2, aw // 3, ah - 4]
     render_verify("case_trim", dict(P, captions=[dict(P["captions"][0], paste_reference=[dict(frame=10, bbox=box)])]), "paste")
@@ -120,7 +128,10 @@ def case_still():
     check("still: numbered frame grids and caption font sheets made", all(os.path.exists(os.path.join(d, ".work", *p_)) for p_ in
           [("sheets", "ref_frames.png"), ("sheets", "take0_frames.png"), ("captions", "caption_00_fonts.png")]))
     render_verify("case_still", P, "draft")
-    curly = dict(P, captions=[dict(P["captions"][0], text="Soon I\u2019ll finally\nwear a white dress")] + P["captions"][1:])
+    check("still: the draft leaves the insert's burned-in caption to the insert's own frames",
+          [x["id"] for x in P["captions"]] == [multi[0]["id"]] if multi else False, str(P["captions"]))
+    # a caption kept over the insert by hand (and the naming below) still works
+    curly = dict(P, captions=[dict(P["captions"][0], text="Soon I\u2019ll finally\nwear a white dress")] + [dict(id=x["id"]) for x in single])
     render_verify("case_still", curly, "curly")
     rep = os.path.join(d, ".work", "out_curly_render.json")
     got = json.load(open(rep, encoding="utf-8"))["captions"][0]["text"] if os.path.exists(rep) else None
@@ -142,6 +153,9 @@ def case_still():
     other = os.path.join(WORK, "case_other", ".work")
     taken = render.output_path(named, json.load(open(os.path.join(w, "ref_analysis.json"), encoding="utf-8")), other)
     check("still: a name another job took gets the job's name", os.path.basename(taken) == name + " (case_other).mp4", ascii(taken))
+    emo = render.output_path(dict(named, captions=[dict(named["captions"][0], text="\U0001f9d4\U0001f3fc: \u201cHi there\u201d")]),
+                             json.load(open(os.path.join(w, "ref_analysis.json"), encoding="utf-8")), other)
+    check("still: an emoji with a skin tone leaves nothing in the name", os.path.basename(emo) == "\u201cHi there\u201d.mp4", ascii(emo))
     # captions corrected after a render: the video under the old name leaves output/
     json.dump(dict(named, captions=[named["captions"][0], dict(named["captions"][1], text="The red dress")]), open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     sh(os.path.join(PIPE, "render.py"), p); got2 = sorted(f for f in os.listdir(OUTPUT) if f.startswith("Soon"))
