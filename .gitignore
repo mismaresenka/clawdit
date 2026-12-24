@@ -5,6 +5,7 @@ jobs/*
 references/
 !jobs/README.txt
 output/
+final/
 .DS_Store
 pipeline/tests/fixtures/
 pipeline/tests/_work/

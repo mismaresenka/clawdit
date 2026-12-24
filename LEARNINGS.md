@@ -613,3 +613,8 @@ detector instead of CRAFT:
   n_a_t_k snaps. *(frames.clip_cuts, prepare.snap_to_clip_cuts; test case_stack)*
 - Captions moved off her face: valebellaa x2 (above), n_a_t_k (above). Emoji fixed from crops: 💀 (OCR read "@"), 🗣️.
   Overrides: 2 (both caption text). "Video by ashleyy.adamsxx" came without a clip: left in references/.
+
+## Folders (user's rule, 2026-12-24): finished videos in final/, comparisons in output/
+- render names the video `final/<captions>.mp4`; verify writes its comparison to `output/<captions>_review.mp4`
+  (render.review_path: next to the video when a plan sends it anywhere else). Plans pinned before the change pointed
+  into output/: all 26 were repointed when the videos moved. studio push finds the video through the plan, unchanged.

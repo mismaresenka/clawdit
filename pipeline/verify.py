@@ -257,7 +257,8 @@ def main(plan_path):
               "pixel diff max %.0f over %d sampled frames" % (max(diffs) if diffs else 255, len(diffs)))
 
     # side-by-side review video
-    review = os.path.splitext(out_path)[0] + "_review.mp4"
+    from render import review_path
+    review = review_path(out_path); os.makedirs(os.path.dirname(review), exist_ok=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", A["reference"], "-i", out_path, "-filter_complex",
                     "[0:v]scale=-2:960[a];[1:v]scale=-2:960[b];[a][b]hstack=inputs=2[v]", "-map", "[v]", "-map", "1:a",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "copy", review], check=True)

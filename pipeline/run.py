@@ -5,7 +5,7 @@
 
 New jobs are job folders without .work/plan.json. Their draft plan is rendered as it is (pipeline
 first). The summary lists each video, its verify result and everything flagged for a look (CHECK
-notes, doubtful shot choices, failed checks). Nothing is uploaded: watch output/, then
+notes, doubtful shot choices, failed checks). Nothing is uploaded: watch the comparisons in output/, then
 `python pipeline/studio.py push jobs/<name> ...`. Exit code 1 when a job failed or has flags.
 """
 import os, sys, glob, json, re, shutil, shlex, subprocess, argparse
@@ -83,7 +83,7 @@ def main():
         bad += (not ok) or bool(r["flags"])
         print("\n%s  %s\n   video:  %s\n   verify: %s" % ("OK  " if ok and not r["flags"] else "LOOK", os.path.basename(r["job"]), r["video"], r["verify"]))
         for f in r["flags"]: print("   flag:   " + f)
-    print("\nnext: watch output/, then python pipeline/studio.py push %s" % " ".join(shlex.quote(r["job"]) for r in results))
+    print("\nnext: watch the comparisons in output/, then python pipeline/studio.py push %s" % " ".join(shlex.quote(r["job"]) for r in results))
     sys.exit(1 if bad else 0)
 
 

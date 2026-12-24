@@ -11,7 +11,7 @@ import os, sys, json, shutil, subprocess, time, difflib, re
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPE = os.path.dirname(HERE)
 PY = sys.executable
-FIX = os.path.join(HERE, "fixtures"); WORK = os.path.join(HERE, "_work", "jobs"); OUTPUT = os.path.join(HERE, "_work", "output")   # same layout as jobs/ + output/
+FIX = os.path.join(HERE, "fixtures"); WORK = os.path.join(HERE, "_work", "jobs"); OUTPUT = os.path.join(HERE, "_work", "final"); REVIEWS = os.path.join(HERE, "_work", "output")   # same layout as jobs/ + final/ + output/
 results = []
 
 
@@ -145,8 +145,9 @@ def case_still():
     code2, out2 = sh(os.path.join(PIPE, "verify.py"), p) if not code else (code, out)
     name = "Soon I\u2019ll finally wear a white dress - The white dress"
     got = sorted(f for f in os.listdir(OUTPUT) if f.startswith("Soon")) if os.path.isdir(OUTPUT) else []
-    check("still: output named from captions, only the video and review in output/ (render + verify)",
-          code == 0 and code2 == 0 and got == [name + ".mp4", name + "_review.mp4"]
+    revs = sorted(f for f in os.listdir(REVIEWS) if f.startswith("Soon")) if os.path.isdir(REVIEWS) else []
+    check("still: output named from captions, the video alone in final/, its comparison alone in output/ (render + verify)",
+          code == 0 and code2 == 0 and got == [name + ".mp4"] and revs == [name + "_review.mp4"]
           and all(os.path.exists(os.path.join(w, name + s)) for s in ("_render.json", "_verify.json")),
           ascii(got) + (out + out2)[-300:] * bool(code or code2))
     sys.path.insert(0, PIPE); import render
@@ -156,11 +157,11 @@ def case_still():
     emo = render.output_path(dict(named, captions=[dict(named["captions"][0], text="\U0001f9d4\U0001f3fc: \u201cHi there\u201d")]),
                              json.load(open(os.path.join(w, "ref_analysis.json"), encoding="utf-8")), other)
     check("still: an emoji with a skin tone leaves nothing in the name", os.path.basename(emo) == "\u201cHi there\u201d.mp4", ascii(emo))
-    # captions corrected after a render: the video under the old name leaves output/
+    # captions corrected after a render: the video under the old name leaves final/ (and its comparison output/)
     json.dump(dict(named, captions=[named["captions"][0], dict(named["captions"][1], text="The red dress")]), open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     sh(os.path.join(PIPE, "render.py"), p); got2 = sorted(f for f in os.listdir(OUTPUT) if f.startswith("Soon"))
     json.dump(named, open(p, "w", encoding="utf-8"), indent=2, ensure_ascii=False); sh(os.path.join(PIPE, "render.py"), p); sh(os.path.join(PIPE, "verify.py"), p)
-    check("still: a renamed job's old video leaves output/", got2 == ["Soon I\u2019ll finally wear a white dress - The red dress.mp4"], ascii(got2))
+    check("still: a renamed job's old video leaves final/", got2 == ["Soon I\u2019ll finally wear a white dress - The red dress.mp4"], ascii(got2))
     # clean.py: refuses an unverified job, then keeps only plan.json, and the job can still be redone under its name
     shutil.copy(p, os.path.join(w, "plan.json"))
     vj = os.path.join(w, name + "_verify.json"); good = open(vj, encoding="utf-8").read()
@@ -175,8 +176,9 @@ def case_still():
     code, out = sh(os.path.join(PIPE, "prepare.py"), d)
     code2, out2 = sh(os.path.join(PIPE, "render.py"), os.path.join(w, "plan.json")) if not code else (code, out)
     got = sorted(f for f in os.listdir(OUTPUT) if f.startswith("Soon"))
+    revs = sorted(f for f in os.listdir(REVIEWS) if f.startswith("Soon"))
     check("clean: redo after cleaning re-renders under the same name", code == 0 and code2 == 0
-          and got == [name + ".mp4", name + "_review.mp4"], ascii(got) + (out + out2)[-300:] * bool(code or code2))
+          and got == [name + ".mp4"] and revs == [name + "_review.mp4"], ascii(got) + (out + out2)[-300:] * bool(code or code2))
 
 
 def case_short():
@@ -588,8 +590,10 @@ def case_run():
     for j, fn in enumerate(sorted(os.listdir(os.path.join(FIX, "case_trim")))):
         dst = os.path.join(inbox, fn); shutil.copy(os.path.join(FIX, "case_trim", fn), dst); os.utime(dst, (t + j, t + j))
     code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox, "--jobs", jobs)
-    vids = [f for f in os.listdir(os.path.join(d, "output")) if not f.endswith("_review.mp4")] if os.path.isdir(os.path.join(d, "output")) else []
-    check("run: inbox -> job -> video + review, verified, in one command", len(vids) == 1 and "checks passed" in out
+    vids = os.listdir(os.path.join(d, "final")) if os.path.isdir(os.path.join(d, "final")) else []
+    revs = os.listdir(os.path.join(d, "output")) if os.path.isdir(os.path.join(d, "output")) else []
+    check("run: inbox -> job -> video in final/ + comparison in output/, verified, in one command", len(vids) == 1
+          and revs == [vids[0][:-4] + "_review.mp4"] and "checks passed" in out
           and "FAIL" not in out and len(os.listdir(jobs)) == 1, out[-500:])
     code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox, "--jobs", jobs)
     check("run: a second run finds no new jobs", "no new jobs" in out, out[-200:])
@@ -598,7 +602,7 @@ def case_run():
     inbox2, jobs2 = os.path.join(d2, "inbox"), os.path.join(d2, "jobs"); os.makedirs(inbox2)
     for k in (0, 1): shutil.copytree(os.path.join(FIX, "case_trim"), os.path.join(jobs2, "same_%d" % k))
     code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox2, "--jobs", jobs2)
-    vids = sorted(f for f in os.listdir(os.path.join(d2, "output")) if not f.endswith("_review.mp4")) if os.path.isdir(os.path.join(d2, "output")) else []
+    vids = sorted(os.listdir(os.path.join(d2, "final"))) if os.path.isdir(os.path.join(d2, "final")) else []
     check("run: two jobs with one caption get two videos", len(vids) == 2 and out.count("checks passed") == 2, str(vids) + out[-300:])
     # 2026-12-19: push found the video only through plan output.path, which caption-named plans don't set
     sys.path.insert(0, PIPE); import studio
@@ -618,7 +622,7 @@ def main():
     want = sys.argv[1:]
     if not os.path.exists(os.path.join(FIX, "extra", "ref_slowdrift.mp4")):
         subprocess.run([PY, "-I", os.path.join(HERE, "make_fixtures.py"), FIX], check=True)
-    shutil.rmtree(OUTPUT, ignore_errors=True)
+    shutil.rmtree(OUTPUT, ignore_errors=True); shutil.rmtree(REVIEWS, ignore_errors=True)
     t = time.time()
     for name, fn in [("trim", case_trim), ("still", case_still), ("short", case_short), ("letterbox", case_letterbox), ("band", case_band), ("colour", case_colour), ("ocr", case_ocr), ("samepal", case_samepal), ("stack", case_stack), ("blur", case_blur), ("setup", case_setup), ("brief", case_brief), ("inbox", case_inbox), ("synced", case_synced), ("run", case_run)]:
         if not want or any(w in name for w in want): fn()

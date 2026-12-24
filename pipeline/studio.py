@@ -7,7 +7,7 @@
 pull writes the pairing it knows (reference + every raw clip of a request) to inbox/.groups.json with
 the brief; then `sort_inbox.py --apply` makes the jobs as usual.
 
-Only for videos the user has approved (user's rule: they watch output/ first). A job's request is the
+Only for videos the user has approved (user's rule: they watch the comparisons in output/ first). A job's request is the
 raw take's file name (d_<id>.mov is deliverable d_<id>). Uses the signed-in browser profile at
 ~/.cache/clawdit-playwright-profile; screenshots of each upload go in the job's .work/.
 """

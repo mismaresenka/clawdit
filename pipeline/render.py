@@ -45,9 +45,9 @@ def sidecar(work, out, suffix):
 
 def output_path(plan, A, work):
     """The plan's output path (relative to its work folder), or, when it sets none,
-    output/<caption texts>.mp4: the plan's corrected texts, else the OCR reading, in screen order
+    final/<caption texts>.mp4: the plan's corrected texts, else the OCR reading, in screen order
     (no captions: "<reference name> recreated.mp4").
-    output/ sits next to jobs/ and holds every job's deliverables, so a name another job already
+    final/ sits next to jobs/ and holds every job's finished video (its comparison goes to output/), so a name another job already
     took gets this job's name added."""
     if plan["output"].get("path"): return os.path.join(work, plan["output"]["path"])
     ocr = {c["id"]: c["text"] for c in A["captions"]}
@@ -58,21 +58,29 @@ def output_path(plan, A, work):
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", " ".join(name.split()))
     if len(name) > 80: name = name[:80].rsplit(" ", 1)[0]      # keep Windows paths short; cut at a word
     name = name.strip(" .-") or "%s recreated" % os.path.splitext(os.path.basename(A["reference"]))[0]   # no captions: after the reference
-    job = os.path.dirname(os.path.abspath(work)); folder = os.path.join(os.path.dirname(os.path.dirname(job)), "output")
+    job = os.path.dirname(os.path.abspath(work)); folder = os.path.join(os.path.dirname(os.path.dirname(job)), "final")
     p = os.path.join(folder, name + ".mp4")
     if os.path.exists(p) and not os.path.exists(sidecar(work, p, "_render.json")):
         p = os.path.join(folder, "%s (%s).mp4" % (name, os.path.basename(job)))
     return p
 
 
+def review_path(out):
+    """The side-by-side comparison of a finished video: output/<name>_review.mp4 when the video is in final/
+    (user's rule: final/ holds only videos, output/ only comparisons), else next to the video."""
+    folder, stem = os.path.split(os.path.splitext(out)[0])
+    if os.path.basename(folder) == "final": folder = os.path.join(os.path.dirname(folder), "output")
+    return os.path.join(folder, stem + "_review.mp4")
+
+
 def drop_renamed(work, out):
     """This job's caption-named video under an earlier name (its captions were corrected since): removed from
-    output/ with its review and working files, so output/ only holds each job's current video."""
+    final/ with its review and working files, so final/ only holds each job's current video."""
     keep, folder = os.path.basename(sidecar(work, out, "_render.json")), os.path.dirname(out)
     for n in os.listdir(work):
         if n.endswith("_render.json") and n != keep:
             stem = n[:-len("_render.json")]
-            for p in (os.path.join(folder, stem + ".mp4"), os.path.join(folder, stem + "_review.mp4"), os.path.join(work, n), os.path.join(work, stem + "_verify.json")):
+            for p in (os.path.join(folder, stem + ".mp4"), review_path(os.path.join(folder, stem + ".mp4")), os.path.join(work, n), os.path.join(work, stem + "_verify.json")):
                 if os.path.exists(p): os.remove(p)
 
 

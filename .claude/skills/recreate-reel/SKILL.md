@@ -49,8 +49,8 @@ frames over the whole video, for matching gestures), `ref_shots.png`, the candid
 `.work/captions/caption_NN_fonts.png` (the crop above its best font matches). Run independent steps
 together (prepare every job of a batch in one go; read several sheets at once). Never skip a check.
 
-Folders stay tidy (user's rule): the deliverable and its `_review.mp4` land in `output/` (one folder
-for every job; render and verify put them there), and everything else stays in the job's hidden
+Folders stay tidy (user's rule): the finished video lands in `final/` and its `_review.mp4` comparison
+in `output/` (one folder each for every job, nothing else in them; render and verify put them there), and everything else stays in the job's hidden
 `.work/`. Put your own scratch files (frame grids, crops) in `.work/` or the session scratchpad, never
 next to the user's media or videos.
 0. **Studio requests** (when asked to process the studio's requests): run `python pipeline/run.py`. It
@@ -123,7 +123,7 @@ next to the user's media or videos.
 9. **Learn** (always): add the new problems, solutions, alternatives and decisions worth reusing
    to `LEARNINGS.md`, and update its "Open gaps" list: add new gaps, remove the ones you closed. A
    gap or override seen in two jobs is a candidate for a pipeline fix on the next job.
-10. **Upload** (only once the user has watched the video in `output/` and approved it):
+10. **Upload** (only once the user has watched the comparison in `output/` and approved it):
    `python pipeline/studio.py push jobs/<name> [...]`. It finds the site request from the raw take's
    name (`d_<id>`), uploads the video and clicks "Submit for review", checks the request left the
    Editing list, and records `submitted` in `plan.json` so it never sends twice. Studio rule: a request
