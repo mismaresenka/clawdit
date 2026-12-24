@@ -83,8 +83,9 @@ add new gaps, delete closed ones. A gap seen in two or more jobs is next in line
 - **Raw take shorter than a video shot**: trim the timeline start (first shot, up to 15 frames),
   retime, or pad. prepare recommends one. *(align.short_take_options, render/verify modes,
   timeline)*
-- **Meme insert carries the reference's burned-in caption**: plain text is left as burned in; a
-  boxed caption is redrawn exactly over its own plate. The insert's frames are verified against
+- **Meme insert carries the reference's burned-in caption**: since 2026-12-24 the draft drops text shown
+  only inside reference shots (the frames bring it). Kept in a plan by hand, plain text is left as burned in
+  and a boxed caption is redrawn exactly over its own plate. The insert's frames are verified against
   the reference.
 - **Fast-changing footage (flashing, noise, strobe) produced false cuts on every frame**: a cut
   must now stand out from the frames around it. *(analyze_ref cuts, verify cut check)*
@@ -535,7 +536,7 @@ detector instead of CRAFT:
 - **Crowd memes kept from the clip** (refs 4, 20: face likeness 0.21/0.26, between "same" and "other person"): the clip
   only has an AI remake of a crowd. A shot with >= 5 faces in every sampled frame now comes from the reference.
   Measured: crowds 18-71 faces; her own shots 1-3 across all 16 references. *(frames.face_count/CROWD,
-  prepare.synced_draft)*
+  prepare.synced_draft; only when the face isn't hers; test case_stack on ref 4 when present)*
 - **Text inside shots taken from the reference read as captions** (ref 10: 49 Google/Reddit screenshot lines; ref 6: chat
   bubbles; ref 14: the hamster meme's caption; ref 19: "his way of being:" over 3 reference shots). They come with those
   frames, so the draft drops them (runs of consecutive reference shots count as one). A caption that runs into one of her
@@ -545,7 +546,8 @@ detector instead of CRAFT:
   it's a pipeline fix): plates that touch now join one block. A line under such a box, read as "white text" in the box's own
   colour, is a box the plate finder missed: it gets the box. Each line's glyph box is trimmed to its own band of ink rows,
   because a tall crop took in the next line's edge (line boxes 57 px for 40 px letters), which skewed size and font
-  (Barlow Condensed -> DM Sans Bold). *(analyze_ref.per_line_plates/own_rows, ANALYSIS_VERSION 20)*
+  (Barlow Condensed -> DM Sans Bold). *(analyze_ref.per_line_plates/own_rows, ANALYSIS_VERSION 20;
+  test case_stack with ref 14's measured rows; no past reference has per-line boxes, so none changed)*
 - **verify failed reference shots that are still pictures** (crowd photos: motion 0.00-0.01 per frame): every offset matched
   alike (1.68 at 0 and +1), so "best offset" came out +1/+2. Offset 0 now passes when tied with the best within 0.05; a real
   1-frame shift costs >= 0.5. A test checks that a 2-frame shift still fails. *(verify.at_zero; test case_trim)*
@@ -557,8 +559,10 @@ detector instead of CRAFT:
   4): same-moment mapping showed her face in the first close-up. Override: each close-up retimed from the clip's own shot
   (cuts found by frame difference at 117, 138, 162), the last one shared by two shots, 0.47-0.8x speed, full length kept.
 - **Emoji-only caption** (💋✨ under every close-up, ref 15): OCR never sees it. Added by hand with its measured box.
-- Overrides: 4 (1 emoji + text), 14 (curly apostrophes), 15 (sources, timeline, emoji), 19 (emoji), 20 (OCR text);
-  6, 10, 13: none.
+- Overrides (8): ref 4: 2 (emoji + text, 'roms' noise removed); 14: 1 (curly apostrophes); 15: 3 (sources, timeline,
+  emoji); 19: 1 (emoji); 20: 1 (OCR text); 6, 10, 13: none.
+- **Emoji missed by OCR is a repeat override** (refs 4, 15, 19 here; ref_12 and the shower job before): a pipeline fix is
+  due (idea: a saturated colour blob next to or under caption text, or alone, gets a CHECK note with its box).
 
 ## Open gaps (2026-12-24)
 - Faceless close-ups of the creator vs memes: scene distance can't tell them apart (ref 15). Idea if it repeats: when the clip

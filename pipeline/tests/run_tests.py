@@ -371,6 +371,32 @@ def case_stack():
           and all((l["start"], l["end"]) == (0, 191) for l in blocks[0]) and blocks[0][1]["style"]["glyph_bbox"][2] == 373,
           str([[(l["text"], l["start"], l["end"]) for l in b] for b in blocks]))
 
+    # Instagram per-line boxes (real ref 14): tall crops overlap the next line, the last box was missed (read as white text)
+    import numpy as np
+    def P_(t, box, plate, h=57, ink=((0, 40),)):
+        m = np.zeros((h, box[2]), bool)
+        for a, b in ink: m[a:b, 5:-5] = True
+        st = dict(glyph_bbox=box, text_color=[5, 5, 5], plate=True, plate_bbox=plate, plate_color=[253, 253, 253], corner_radius=7) if plate else \
+             dict(glyph_bbox=box, text_color=[255, 255, 255], plate=False, colour_doubt="voted black", outline=dict(width=2, color=[0, 0, 0]))
+        return dict(text=t, start=0, end=124, style=st, gmask=m)
+    rows = [P_("other women:", [222, 776, 274, 31], [202, 761, 316, 71], h=31, ink=((0, 31),)),
+            P_("“I'm so independent I don't", [95, 881, 531, 57], [74, 867, 574, 75], ink=((0, 40), (54, 57))),
+            P_("need to text my man all", [131, 915, 458, 59], [110, 913, 503, 73], ink=((0, 3), (20, 59))),
+            P_("day”", [302, 978, 108, 57], None, ink=((0, 8), (50, 57)))]
+    blocks = analyze_ref.group_blocks(rows, 720)
+    q = blocks[1] if len(blocks) == 2 else []
+    check("stack: touching per-line boxes are one block, the missed box joins it, each line trimmed to its own rows",
+          len(blocks) == 2 and [l["text"] for l in q] == ["“I'm so independent I don't", "need to text my man all", "day”"]
+          and all(l["style"]["plate"] and l["style"]["text_color"] == [5, 5, 5] for l in q) and "outline" not in q[2]["style"]
+          and [l["style"]["glyph_bbox"][3] for l in q[:2]] == [40, 37],
+          str([[(l["text"], l["style"]["glyph_bbox"], l["style"]["plate"]) for l in b] for b in blocks]))
+    # a crowd meme on a real reference when this machine has it (ref 4: her shot, then "His following list")
+    crowd = next((p for p in (os.path.join(PIPE, "..", "references", x, "4.mp4") for x in ("", "done")) if os.path.exists(p)), None)
+    if crowd:
+        import frames as fr
+        check("stack: a crowd has many faces in every frame, her shot one or two",
+              fr.face_count(crowd, 172, 240) >= fr.CROWD > fr.face_count(crowd, 0, 107), "")
+
 
 def case_setup():
     sys.path.insert(0, PIPE); import numpy as np, frames as fr

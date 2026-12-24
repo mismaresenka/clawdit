@@ -161,7 +161,7 @@ def synced_draft(plan, A, raw, work, synced):
             plan["notes"].append("%s: AUTO reference - only %d%% of the frame is picture (framed on black), so it is an added clip" % (s["id"], 100 * s["picture"]))
             continue
         like = fr.likeness(f, creator) if f is not creator else 1.0
-        if s is not A["shots"][0] and (n := fr.face_count(A["reference"], s["start_frame"], s["end_frame"])) >= fr.CROWD:
+        if s is not A["shots"][0] and (like is None or like < fr.SAME_PERSON) and (n := fr.face_count(A["reference"], s["start_frame"], s["end_frame"])) >= fr.CROWD:
             plan["segments"].append(dict(shot=s["id"], source="reference"))   # the clip can only have an AI remake of a crowd
             plan["notes"].append("%s: AUTO reference - a crowd (%d faces in every frame), not her performance" % (s["id"], n))
             continue
@@ -210,7 +210,7 @@ def drop_inside_reference(plan, A):
     plan["captions"] = [c for c in plan["captions"] if c["id"] not in gone]
     plan["notes"] = [n for n in plan["notes"] if not (n.startswith("captions: ") and n.split()[1] in gone)]
     plan["notes"].append("captions: AUTO dropped %d text(s) shown only inside shots taken from the reference (%s): "
-                         "those frames bring them" % (len(gone), ", ".join(sorted(gone))))
+                         "those frames bring them. If you take one of those shots from the clip, put its captions back" % (len(gone), ", ".join(sorted(gone))))
 
 
 def frame_grid(path, out_png, tiles=28, height=220, cols=10):

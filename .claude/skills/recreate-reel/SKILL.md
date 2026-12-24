@@ -91,7 +91,9 @@ next to the user's media or videos.
 4. **Captions.** For studio requests the draft already has the brief's exact text (line breaks matched
    to the reference) and leaves out on-screen text that isn't in the brief (burned into an added clip,
    or OCR noise): check those CHECK notes against the crop, and add any emoji the brief names in words.
-   Otherwise OCR is a first draft and the crop image is the truth. Open each
+   Text shown only inside shots the draft takes from the reference is dropped ("AUTO dropped"): if you switch such a
+   shot to the clip, put its captions back (`{"id": "capNN"}`). Emoji next to or without text are often missed by OCR:
+   compare each crop with the reference frame. Otherwise OCR is a first draft and the crop image is the truth. Open each
    `.work/captions/caption_NN.png` and read it yourself. Set `"text"` exactly as shown, using
    `\n` between lines, and keep punctuation and emojis. If the crop clearly looks like a different
    bundled font, set `"font"`. If you can see a caption in the reference that OCR missed, add it
