@@ -11,6 +11,8 @@ notes, doubtful shot choices, failed checks). Nothing is uploaded: watch output/
 import os, sys, glob, json, re, shutil, shlex, subprocess, argparse
 from concurrent.futures import ThreadPoolExecutor
 
+import threading
+RENDER = threading.Lock()
 HERE = os.path.dirname(os.path.abspath(__file__))
 VIDEO = (".mp4", ".mov", ".m4v", ".webm", ".mkv")
 FLAG = ("CHECK", "probably an insert", "weak")       # draft notes that mean "a person should look"
@@ -32,7 +34,9 @@ def make(d):
     if code: res["flags"].append("prepare failed: " + last(out)); return res
     shutil.copy(os.path.join(w, "plan.draft.json"), plan)
     res["flags"] += [n for n in json.load(open(plan, encoding="utf-8"))["notes"] if any(k in n for k in FLAG)]
-    code, out = step("render.py", plan)
+    with RENDER:                                         # output names are claimed when rendering: two jobs with one caption
+        code, out = step("render.py", plan)              # rendered at once would both take the same file
+
     if code: res["flags"].append("render failed: " + last(out)); return res
     m = re.search(r"rendered (.+?\.mp4) frames", out); res["video"] = m and os.path.normpath(m.group(1))
     code, out = step("verify.py", plan)

@@ -570,3 +570,12 @@ detector instead of CRAFT:
 - Synced clips whose own cuts differ from the reference's: snap each reference shot to the clip's nearest own shot (cuts by
   frame difference) when the same-moment frame lies in a different shot. One case so far.
 - Emoji with no text next to them aren't found by OCR. Idea: look for small saturated blobs that stay in place across shots.
+
+## Two clips of one reference, and a race on output names (2026-12-24, "Video by sophiebuunnysaage")
+- Two clips remaking the same reference are two jobs (synced: one per clip), so two videos with the same captions: the
+  second gets its job's name added ("Him Let's go to the cinema (2026-12-24_1556_…).mp4").
+- **Rendered at the same time, both took the same file**: output_path checks whether a name is taken before rendering, and
+  two renders at once both found it free. run.py now renders one job at a time (prepare and verify stay parallel; render
+  is a few seconds). Rendering jobs by hand: one after the other. *(run.RENDER; test case_run, which fails without it)*
+- OCR text fixed from the crops: a straight apostrophe read as curly (both cinema jobs); "Watchthis2-5timestofix / your
+  algorith" (spaces lost in a tight condensed font). 3 overrides, no other changes.

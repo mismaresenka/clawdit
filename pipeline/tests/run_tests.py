@@ -565,6 +565,13 @@ def case_run():
           and "FAIL" not in out and len(os.listdir(jobs)) == 1, out[-500:])
     code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox, "--jobs", jobs)
     check("run: a second run finds no new jobs", "no new jobs" in out, out[-200:])
+    # two jobs with the same caption made in one run each get their own video (names are claimed one render at a time)
+    d2 = os.path.join(WORK, "case_run_same"); shutil.rmtree(d2, ignore_errors=True)
+    inbox2, jobs2 = os.path.join(d2, "inbox"), os.path.join(d2, "jobs"); os.makedirs(inbox2)
+    for k in (0, 1): shutil.copytree(os.path.join(FIX, "case_trim"), os.path.join(jobs2, "same_%d" % k))
+    code, out = sh(os.path.join(PIPE, "run.py"), "--no-pull", "--inbox", inbox2, "--jobs", jobs2)
+    vids = sorted(f for f in os.listdir(os.path.join(d2, "output")) if not f.endswith("_review.mp4")) if os.path.isdir(os.path.join(d2, "output")) else []
+    check("run: two jobs with one caption get two videos", len(vids) == 2 and out.count("checks passed") == 2, str(vids) + out[-300:])
     # 2026-12-19: push found the video only through plan output.path, which caption-named plans don't set
     sys.path.insert(0, PIPE); import studio
     j = os.path.join(jobs, os.listdir(jobs)[0]); s = j + "_studio"; shutil.copytree(j, s)
