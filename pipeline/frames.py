@@ -220,6 +220,18 @@ def face_track(path, width=360):
     return np.array(fh), np.array(fy)
 
 
+def clip_cuts(path, jump=30.0):
+    """Frames where a clip cuts to another shot: the mean grey change from the frame before (90x160) jumps above
+    `jump` and above 4x the larger of its neighbours' changes (measured: cuts 65-97, motion 0-10)."""
+    cap = cv2.VideoCapture(path); prev, d = None, []
+    while True:
+        ok, f = cap.read()
+        if not ok: break
+        g = cv2.cvtColor(cv2.resize(f, (90, 160)), cv2.COLOR_BGR2GRAY).astype(np.float32)
+        d.append(float(np.abs(g - prev).mean()) if prev is not None else 0.0); prev = g
+    return [i for i in range(1, len(d)) if d[i] > jump and d[i] > 4 * max(d[i - 1], d[i + 1] if i + 1 < len(d) else 0)]
+
+
 def stop_burst(subj, fps, head=0, margin_s=0.15):
     """End of the performance when the take finishes with her reaching for the phone to stop it: a burst
     of movement in the last 3 s far above the take's own level (5x its median and 2x its 90th percentile;

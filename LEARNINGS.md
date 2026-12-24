@@ -604,3 +604,12 @@ detector instead of CRAFT:
 - **Redoing a cleaned job from a new draft: keep the plan's output.path.** clean.py pins it to the delivered video; I rebuilt
   8 plans from their drafts without it, so their re-renders took "(job)" names and the old videos stayed in output/. Fixed by
   hand (new renders renamed to the old names, stale files deleted). Copy `output` from the old plan when replacing a plan.
+
+## Batch of 4 (2026-12-24 17:1x: valebellaa x2, 09avaxo, _.n_a_t_k._)
+- **The clip's own cut a frame before the reference's** (n_a_t_k: clip cuts at its frame 112 = output frame 140, the
+  reference at 141): one frame of the clip's remake of the insert showed; verify caught it as an unplanned cut. Second case
+  of clip cuts not matching (after ref 15), so a pipeline fix: a clip segment ends (or starts) at the clip's own cut when
+  it lies within 6 clip frames inside the segment, retimed to keep its length. Checked on all 18 synced jobs: only
+  n_a_t_k snaps. *(frames.clip_cuts, prepare.snap_to_clip_cuts; test case_stack)*
+- Captions moved off her face: valebellaa x2 (above), n_a_t_k (above). Emoji fixed from crops: 💀 (OCR read "@"), 🗣️.
+  Overrides: 2 (both caption text). "Video by ashleyy.adamsxx" came without a clip: left in references/.

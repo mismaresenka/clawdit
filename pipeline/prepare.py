@@ -192,11 +192,37 @@ def synced_draft(plan, A, raw, work, synced):
         if a < 0:   # shortcut: clips always start with the reference audio (user, 2026-12-22); flagged if one doesn't
             plan["notes"].append("%s: the clip starts %.2fs after the reference: its start is squeezed into the shot, CHECK" % (s["id"], -a / rf))
         plan["notes"].append("%s: AUTO synced - clip frames %d-%d at the reference's time (%.0f fps clip)" % (s["id"], max(0, a), min(b, last), rf))
+    snap_to_clip_cuts(plan, src, raw["path"], A, rf)
     if plan.get("timeline", {}).get("trim_end"):    # the shots past the clip's end come from the reference: the reel keeps its length
         late = {s["id"] for s in A["shots"] if s["end_frame"] > end}
         if late and all(g["source"] == "reference" for g in plan["segments"] if g["shot"].rstrip("ab") in late):
             del plan["timeline"]
             plan["notes"].append("timeline: the shots after the clip's end come from the reference, so the reel keeps its full length (no trim_end)")
+
+
+SNAP_CUT = 6   # clip frames (0.25 s at 24 fps): a clip's own cut this close to a shot's edge is the same cut, a little early or late
+
+
+def snap_to_clip_cuts(plan, src, path, A, rf):
+    """An AI clip cuts on its own, often a few frames off the reference's cut: the clip's next shot (its remake of an
+    insert) then shows for a frame or two before the reference's shot (ref n_a_t_k: clip cut at 112 = output frame 140,
+    reference cut at 141). A clip segment ends (or starts) at the clip's own cut when one lies within SNAP_CUT frames
+    inside it, and is retimed to keep its length."""
+    import frames as fr
+    cuts = None
+    for g in plan["segments"]:
+        if g["source"] != src or g.get("mode") not in ("trim", "retime"): continue
+        n = next((s["end_frame"] - s["start_frame"] for s in A["shots"] if s["id"] == g["shot"]), None)
+        if "source_out_frame" not in g and n is None: continue          # a split part (shot00a): its length isn't a shot's
+        a = g["source_in_frame"]; b = g.get("source_out_frame", a + (n or 0))
+        cuts = fr.clip_cuts(path) if cuts is None else cuts
+        end = max((c for c in cuts if b - SNAP_CUT <= c < b), default=None)
+        start = min((c for c in cuts if a < c <= a + SNAP_CUT), default=None)
+        if end or start:
+            g.update(mode="retime", source_in_frame=start or a, source_out_frame=end or b)
+            plan["notes"].append("%s: AUTO the clip cuts to another shot at its frame %d, %d frame(s) %s the reference's cut: the segment %s there "
+                                 "(retimed %d-%d), so the clip's next shot never shows" % (g["shot"], end or start, (b - end) if end else (start - a),
+                                 "before" if end else "after", "ends" if end else "starts", g["source_in_frame"], g["source_out_frame"]))
 
 
 def drop_inside_reference(plan, A):

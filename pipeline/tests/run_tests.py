@@ -413,6 +413,18 @@ def case_stack():
         st = analyze_ref.analyze(dark, out)["captions"][0]["style"]
         check("stack: white text over a dark top is plain text, not boxed, not outlined", not st["plate"] and not st.get("outline"), str(st.get("plate_bbox")) + str(st.get("outline")))
 
+    # an AI clip's own cut a frame before the reference's (real ref n_a_t_k: clip cut at 112, segment 0-113): it ends there
+    import prepare, frames as fr_
+    real_cuts = fr_.clip_cuts; fr_.clip_cuts = lambda path: [112]
+    A_ = dict(shots=[dict(id="shot00", start_frame=0, end_frame=141), dict(id="shot01", start_frame=141, end_frame=314)])
+    P_ = dict(segments=[dict(shot="shot00", source="clip", mode="retime", source_in_frame=0, source_out_frame=113),
+                        dict(shot="shot01", source="reference")], notes=[])
+    prepare.snap_to_clip_cuts(P_, "clip", "x.mp4", A_, 24)
+    far = dict(segments=[dict(shot="shot00", source="clip", mode="retime", source_in_frame=0, source_out_frame=140)], notes=[])
+    prepare.snap_to_clip_cuts(far, "clip", "x.mp4", A_, 24); fr_.clip_cuts = real_cuts
+    check("stack: a clip segment ends at the clip's own cut just before the reference's, not one far before it",
+          P_["segments"][0]["source_out_frame"] == 112 and far["segments"][0]["source_out_frame"] == 140, str(P_["segments"][0]) + str(far["segments"][0]))
+
 
 def case_setup():
     sys.path.insert(0, PIPE); import numpy as np, frames as fr
